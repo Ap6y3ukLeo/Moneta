@@ -1,2841 +1,3729 @@
-'use strict';
-
-/* ------------------------------------------------------------------ utils */
-const $ = (sel, el = document) => el.querySelector(sel);
-const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
-const PALETTE = ['#14d1a3', '#3d7bff', '#ffd54f', '#8b5cf6', '#ff7a59', '#1c284a', '#2dc7d9', '#a3e635'];
-const YEAR = 365.25 * 864e5;
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const icon = (name, cls = '') => `<svg class="ic ${cls}"><use href="#i-${name}"/></svg>`;
-const nf = (d, min = 0) => new Intl.NumberFormat('ru-RU', { minimumFractionDigits: min, maximumFractionDigits: d });
-
-function num(v, d = 2) {
-  if (v == null || !isFinite(v)) return '—';
-  return nf(d).format(v);
-}
-function money(v, d) {
-  if (v == null || !isFinite(v)) return '—';
-  const abs = Math.abs(v);
-  const digits = d ?? (abs >= 1000 ? 0 : 2);
-  return (v < 0 ? '−' : '') + nf(digits, digits).format(abs) + ' ₽';
-}
-function price(v) {
-  if (v == null || !isFinite(v)) return '—';
-  const a = Math.abs(v);
-  const d = a >= 10 ? 2 : a >= 1 ? 3 : a >= 0.01 ? 4 : 6;
-  return nf(d).format(v);
-}
-const stockMoney = (s) => (s?.currency === 'USD' ? '$' + price(s.price) : money(s.price));
-function pct(v) {
-  if (v == null || !isFinite(v)) return '—';
-  return (v > 0 ? '+' : '') + nf(2).format(v) + '%';
-}
-function chg(v) {
-  if (v == null || !isFinite(v)) return '<span class="muted">—</span>';
-  return `<span class="${v >= 0 ? 'up' : 'down'}">${pct(v)}</span>`;
-}
-function parseNum(v) {
-  if (typeof v === 'number') return v;
-  const cleaned = String(v ?? '').replace(/\s|₽|%/g, '').replace(',', '.');
-  if (!cleaned) return NaN;
-  const n = Number(cleaned);
-  return isFinite(n) ? n : NaN;
-}
-function parseDate(s) {
-  if (!s) return new Date();
-  const [y, m, d] = String(s).slice(0, 10).split('-').map(Number);
-  return y && m && d ? new Date(y, m - 1, d) : new Date(s);
-}
-function isoDate(d = new Date()) {
-  const p = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-}
-function addMonths(date, months) {
-  const d = new Date(date);
-  const day = d.getDate();
-  d.setMonth(d.getMonth() + months);
-  if (d.getDate() < day) d.setDate(0);
-  return d;
-}
-function timeOf(iso) {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  if (!isFinite(d)) return '—';
-  const time = d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
-  const now = new Date();
-  return d.toDateString() === now.toDateString()
-    ? time
-    : `${d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' })}, ${time}`;
-}
-function daysBetween(a, b) { return Math.max(0, (b - a) / 864e5); }
-function uid() {
-  return 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-}
-function qtyText(v) {
-  return nf(6).format(v).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
-}
-function toast(msg, isErr = false) {
-  const el = $('#toast');
-  el.textContent = msg;
-  el.className = 'toast show' + (isErr ? ' toast--err' : '');
-  clearTimeout(toast._t);
-  toast._t = setTimeout(() => { el.className = 'toast'; }, 3200);
-}
-function sparkline(values, color, w = 120, h = 44) {
-  const arr = (values || []).filter((v) => isFinite(v));
-  if (arr.length < 2) return `<svg class="spark" viewBox="0 0 ${w} ${h}" aria-hidden="true"></svg>`;
-  const min = Math.min(...arr);
-  const max = Math.max(...arr);
-  const span = max - min || 1;
-  const pts = arr.map((v, i) => [(i / (arr.length - 1)) * w, h - 3 - ((v - min) / span) * (h - 8)]);
-  const d = pts.map((p, i) => `${i ? 'L' : 'M'}${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join(' ');
-  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true">
-    <path class="area" d="${d} L ${w} ${h} L 0 ${h} Z" fill="${color}"/>
-    <path class="spark-line" d="${d}" stroke="${color}" pathLength="1" vector-effect="non-scaling-stroke"/>
-  </svg>`;
-}
-const coin = (txt, cls = '') => `<span class="coin ${cls}">${esc(String(txt).slice(0, 4))}</span>`;
-const cryptoIcon = (c) => {
-  const symbol = String(c?.symbol || '').toLowerCase();
-  return `<span class="coin coin--logo">${esc(String(c?.symbol || '?').slice(0, 4))}${symbol ? `<img src="/logos/crypto/${encodeURIComponent(symbol)}.png" alt="" loading="lazy" referrerpolicy="no-referrer" onload="this.classList.add('is-loaded')" onerror="this.remove()">` : ''}</span>`;
+"use strict";
+window.LISTING_MEDIA = {
+  providers: {
+    "Яндекс": "v2/providers/yandex.png",
+    "Авито": "v2/providers/avito.png",
+    "Мир квартир": "v2/providers/mirk.png",
+    "БН.ру": "v2/providers/bn.png",
+    "Циан": "v2/providers/cian.png",
+  },
+  bank: {
+    "Альфа-Банк": "v2/banks/bank-1.png",
+    "ВТБ": "v2/banks/bank-2.png",
+    "Газпромбанк": "v2/banks/bank-3.png",
+    "Банк ДОМ.РФ": "v2/banks/bank-4.png",
+    "Россельхозбанк": "v2/banks/bank-5.png",
+    "ОТП Банк": "v2/banks/bank-6.png",
+    "Т-Банк": "v2/banks/bank-7.png",
+  },
 };
-const metalIcon = (code) => coin(code === 'XAU' ? 'Au' : code === 'XAG' ? 'Ag' : code === 'XPT' ? 'Pt' : 'Pd',
-  code === 'XAU' ? 'coin--gold' : code === 'XAG' ? 'coin--silver' : 'coin--platinum');
-const stockIcon = (s) => `<span class="coin coin--logo">${esc(String(s?.ticker || '?').slice(0, 4))}${s?.logo ? `<img src="${esc(s.logo)}" alt="" loading="lazy" referrerpolicy="no-referrer" onload="this.classList.add('is-loaded')" onerror="this.remove()">` : ''}</span>`;
-const ext = (url, label = '', cls = 'icon-btn') => url
-  ? `<a class="${cls}" href="${esc(url)}" target="_blank" rel="noopener" title="${esc(label || 'Открыть источник')}" aria-label="${esc(label || 'Открыть источник')}">${icon('ext')}</a>`
-  : '';
-
-/* ------------------------------------------------------------------ state */
-const PROFILE_KEY = 'monetka:profiles:v1';
-const PORTFOLIO_PREFIX = 'monetka:portfolio:v2:';
-const LEGACY_PORTFOLIO_KEY = 'monetka:portfolio:v2';
-const S = {
-  market: null,
-  deposits: null,
-  realty: null,
-  cards: null,
-  errors: {},
-  loading: true,
-  pending: { market: true, deposits: true, realty: true, cards: true },
-  refreshing: false,
-  profiles: loadProfiles(),
-  portfolio: [],
-  addKind: 'crypto',
-  addPreset: {},
-  dep: { amount: 500000, months: 12, limit: 40 },
-  re: { q: '', rooms: 'all', source: 'all', city: 'all', sort: 'price', limit: 24 },
-  stocks: { q: '', sort: 'turnover' },
-  cardsSort: 'payout',
-  cardsTab: 'debit',
-  calc: null,
+const market = {
+  fx: { items: [], meta: {} },
+  crypto: { items: [], meta: {}, provider: "Bybit" },
+  metals: { items: [], meta: {} },
+  stocks: { items: [], meta: {} },
+  keyRate: { value: null, meta: {} },
 };
-S.portfolio = loadPortfolio(S.profiles.active);
-
-function readLegacyPortfolio() {
-  try {
-    const raw = JSON.parse(localStorage.getItem(LEGACY_PORTFOLIO_KEY) || '[]');
-    return Array.isArray(raw) ? raw.filter((p) => p && p.kind) : [];
-  } catch { return []; }
+const deposits = { items: [], keyRate: { value: null, meta: {} }, meta: {} };
+const realty = { items: [], stats: { moscow: null, russia: null }, sources: [], meta: {} };
+const cardsMeta = { note: "", updated: "" };
+const textsData = { items: {} };
+const metadata = {
+  names: {},
+  market: { updated: { fx: "", crypto: "", metals: "", stocks: "" } },
+  deposits: { updated: "" },
+  realty: { updated: "" },
+};
+const histories = {};
+const historyRequests = new Map();
+const loadedState = { market: false, deposits: false, realty: false, cards: false };
+const $ = (selector, root = document) => root.querySelector(selector);
+const main = $("#main"),
+  dialog = $("#panel"),
+  bodyPanel = $("#panel-content");
+// Keep the pressed colour visible while a finger is down, including on newly rendered controls.
+let pressedAction, actionPointer;
+function releaseAction(event) {
+  if (event.pointerId != null && event.pointerId !== actionPointer) return;
+  pressedAction?.removeAttribute("data-touch-pressed");
+  pressedAction = null;
+  actionPointer = null;
 }
-function loadProfiles() {
+document.addEventListener("pointerdown", event => {
+  if (!event.isPrimary || event.pointerType !== "touch") return;
+  const control = event.target.closest("a[href],button");
+  if (!control || control.disabled) return;
+  pressedAction?.removeAttribute("data-touch-pressed");
+  pressedAction = control;
+  actionPointer = event.pointerId;
+  control.setAttribute("data-touch-pressed", "");
+}, {capture:true, passive:true});
+for (const type of ["pointerup","pointercancel","lostpointercapture"]) {
+  document.addEventListener(type, releaseAction, {capture:true, passive:true});
+}
+window.addEventListener("blur", releaseAction);
+
+const nav = {
+  home: "Главная",
+  fx: "Валюта",
+  crypto: "Криптовалюта",
+  metals: "Металлы",
+  stocks: "Акции",
+  deposits: "Вклады",
+  accounts: "Счета",
+  realty: "Недвижимость",
+};
+const icons = {
+  fx: '<path d="M5 8h14m-4-4 4 4-4 4M19 16H5l4 4m-4-4 4-4"/>',
+  deposits: '<path d="m3 9 9-6 9 6H3Zm2 11h14M6 11v5m6-5v5m6-5v5"/>',
+  crypto:
+    '<circle cx="12" cy="12" r="9"/><path d="M9 7h4a2.5 2.5 0 0 1 0 5H9m0 0h5a2.5 2.5 0 0 1 0 5H9V7m2-2v2m3-2v2m-3 10v2m3-2v2"/>',
+  metals: '<path d="M8 5h8l3 6H5l3-6ZM4 13h7l2 6H2l2-6Zm9 0h7l2 6h-7"/>',
+  stocks: '<path d="M3 4v16h18M6 15l4-5 4 2 6-7"/>',
+  realty: '<path d="m3 11 9-8 9 8M6 10v10h12V10m-8 10v-6h4v6"/>',
+  rate: '<path d="m6 18 12-12"/><circle cx="7" cy="7" r="2.5"/><circle cx="17" cy="17" r="2.5"/>',
+  settings:
+    '<path d="M3 7h4m5 0h9M3 17h10m5 0h3"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/>',
+  gold: '<path d="m6 8 10-2 4 8-14 3-3-3 3-6Z"/><path d="m6 8 3 3 11-2m-11 2-3 6"/>',
+};
+const svgIcon = (k) =>
+  `<svg class="ico" aria-hidden="true" viewBox="0 0 24 24">${icons[k] || ""}</svg>`;
+const esc = (v) =>
+  String(v ?? "").replace(
+    /[<>&"']/g,
+    (c) =>
+      ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&#39;" })[
+        c
+      ],
+  );
+const safeUrl = (v) => {
   try {
-    const raw = JSON.parse(localStorage.getItem(PROFILE_KEY) || 'null');
-    if (raw && Array.isArray(raw.items) && raw.items.length) {
-      const items = raw.items
-        .filter((p) => p && p.id)
-        .map((p) => ({ id: String(p.id), name: String(p.name || 'Профиль').slice(0, 24) }));
-      if (items.length) {
-        const active = items.some((p) => p.id === raw.active) ? raw.active : items[0].id;
-        return { items, active };
-      }
+    const url = new URL(v);
+    return ["https:", "http:"].includes(url.protocol) ? esc(url.href) : "";
+  } catch {
+    return "";
+  }
+};
+const finite = (v) => v != null && Number.isFinite(Number(v));
+const fmt = (v, d = 2, min = 0) =>
+  finite(v)
+    ? Number(v).toLocaleString("ru-RU", {
+        minimumFractionDigits: min,
+        maximumFractionDigits: d,
+      })
+    : "—";
+const money = (v, d = 0) => (finite(v) ? `${fmt(v, d, d)} ₽` : "—");
+const decimalDate = (v, long = false) => {
+  if (!v) return "дата не указана";
+  const date = new Date(
+    typeof v === "string" && /^\d{4}-\d\d-\d\dT00:00:00$/.test(v)
+      ? v.slice(0, 10)
+      : v,
+  );
+  return Number.isFinite(+date)
+    ? date
+        .toLocaleDateString("ru-RU", {
+          timeZone: "Europe/Moscow",
+          day: "numeric",
+          month: long ? "long" : "short",
+          ...(long ? { year: "numeric" } : {}),
+        })
+        .replace(/\s*г\.$/, "")
+        .replace(/\.$/, "")
+    : "дата не указана";
+};
+const signed = (v) =>
+  finite(v) ? `${v < 0 ? "−" : v > 0 ? "+" : ""}${fmt(Math.abs(v), 2)}%` : "—";
+const change = (v, period = "") =>
+  `<span class="${v < 0 ? "negative" : "positive"}">${signed(v)}</span>${period ? ` <span class="faint">${period}</span>` : ""}`;
+const sourceName = (s) =>
+  s === "open.er-api"
+    ? "ExchangeRate"
+    : s === "MOEX"
+      ? "Мосбиржа"
+      : s === "CBR"
+        ? "ЦБ РФ"
+        : s;
+const symb = (key, sign) =>
+  `<span aria-hidden="true" class="token ${key}">${sign}</span>`;
+const link = (k) => `#/${k === "home" ? "" : k}`;
+const listType = {
+  fx: "fx",
+  metals: "metal",
+  crypto: "crypto",
+  stocks: "stock",
+};
+const byType = {
+  fx: market.fx.items,
+  metal: market.metals.items,
+  stock: market.stocks.items,
+  crypto: market.crypto.items,
+};
+const itemId = (t, x) => (t === "fx" ? x.code : x.id);
+const getAsset = (t, id) => byType[t]?.find((x) => itemId(t, x) === id);
+const getName = (t, x) =>
+  metadata.names[`${t}:${itemId(t, x)}`] || x.name || x.code || x.ticker;
+const unitSymbol = { USD: "$", RUB: "₽", EUR: "€", CNY: "¥", "%": "%" };
+function fxRateOn(stamp) {
+  if (state.cryptoUnit === "USD") return 1;
+  const day = String(stamp || "").slice(0, 10);
+  const rubles = (code) => {
+    const pts = histories["fx:" + code]?.points;
+    if (!pts?.length) return null;
+    if (!day) return pts.at(-1)?.c ?? null;
+    return pts.findLast((p) => p.t <= day)?.c ?? pts.at(-1)?.c ?? null;
+  };
+  return rubles("USD") ?? getAsset("fx", "USD")?.value ?? null;
+}
+function historyFor(key,detail=false){
+  const source=histories[key];
+  if(!source?.points)return null;
+  let points=source.points.filter(p=>finite(p.c) && Number.isFinite(Date.parse(p.t)));
+  let unit=source.unit, name=source.source || "";
+  if(key.startsWith("crypto:")){
+    const stamp = metadata.market.updated.crypto;
+    if(stamp && Number.isFinite(Date.parse(stamp))){
+      points=points.filter(p=>Date.parse(p.t)<=Date.parse(stamp));
     }
-  } catch { /* localStorage может быть недоступен */ }
-  const id = 'u' + Date.now().toString(36);
-  const legacy = readLegacyPortfolio();
-  localStorage.setItem(PROFILE_KEY, JSON.stringify({ items: [{ id, name: 'Алексей' }], active: id }));
-  if (legacy.length) localStorage.setItem(PORTFOLIO_PREFIX + id, JSON.stringify(legacy));
-  return { items: [{ id, name: 'Алексей' }], active: id };
-}
-function activeProfile() {
-  return S.profiles.items.find((p) => p.id === S.profiles.active) || S.profiles.items[0];
-}
-function loadPortfolio(profileId) {
-  try {
-    const raw = JSON.parse(localStorage.getItem(PORTFOLIO_PREFIX + profileId) || '[]');
-    return Array.isArray(raw) ? raw.filter((p) => p && p.kind) : [];
-  } catch { return []; }
-}
-function savePortfolio() {
-  try { localStorage.setItem(PORTFOLIO_PREFIX + S.profiles.active, JSON.stringify(S.portfolio)); } catch { /* ignore */ }
-}
-function saveProfiles() {
-  try { localStorage.setItem(PROFILE_KEY, JSON.stringify(S.profiles)); } catch { /* ignore */ }
-}
-
-const HOME_CARDS = {
-  deposits: { label: 'Вклады' },
-  crypto: { label: 'Криптовалюта' },
-  realty: { label: 'Недвижимость' },
-  metals: { label: 'Драгметаллы' },
-  fx: { label: 'Валюта' },
-  stocks: { label: 'Акции' },
-  summary: { label: 'Сводка' },
-};
-const DEFAULT_HOME = ['deposits', 'crypto', 'realty', 'metals', 'summary'];
-const HOME_PREFIX = 'monetka:home:v1:';
-
-function homeSlots() {
-  let saved;
-  try { saved = JSON.parse(localStorage.getItem(HOME_PREFIX + activeProfile().id) || 'null'); } catch { saved = null; }
-  if (!Array.isArray(saved)) return [...DEFAULT_HOME];
-  const cleaned = [...new Set(saved.filter((id) => HOME_CARDS[id]))];
-  // Мягкая миграция: вместо убранного портфеля показываем металлы.
-  if (saved.includes('portfolio') && !cleaned.includes('metals')) cleaned.push('metals');
-  return cleaned;
-}
-
-function saveHomeSlots(list) {
-  try { localStorage.setItem(HOME_PREFIX + activeProfile().id, JSON.stringify(list)); } catch { /* ignore */ }
-}
-
-function renderHomeTools() {
-  const menu = $('#home-add-menu');
-  if (!menu) return;
-  const active = homeSlots();
-  const missing = Object.entries(HOME_CARDS).filter(([id]) => !active.includes(id));
-  menu.innerHTML = (missing.length
-    ? missing.map(([id, card]) => `<button type="button" data-add-home="${id}">${icon('plus')} ${card.label}</button>`).join('')
-    : '<span class="add-card-empty">Все карточки уже на главной</span>')
-    + '<button type="button" class="add-card-reset" data-home-reset>Вернуть стандартный набор</button>';
-}
-
-function applyHomeLayout() {
-  const bento = $('.bento');
-  if (!bento) return;
-  const cards = new Map([...bento.querySelectorAll('[data-home-card]')].map((card) => [card.dataset.homeCard, card]));
-  const active = homeSlots().filter((id) => cards.has(id));
-  cards.forEach((card) => { card.hidden = true; });
-  active.forEach((id) => {
-    const card = cards.get(id);
-    card.hidden = false;
-    bento.appendChild(card);
-  });
-  bento.classList.toggle('is-empty', !active.length);
-  renderHomeTools();
-}
-
-function usdRate() {
-  return (S.market?.fx?.items || []).find((i) => i.code === 'USD')?.value || 0;
-}
-function rub(usd) {
-  const r = usdRate();
-  return r ? usd * r : 0;
-}
-const cryptoList = () => S.market?.crypto?.items || [];
-const metalList = () => S.market?.metals?.items || [];
-const stockList = () => S.market?.stocks?.items || [];
-const fxList = () => S.market?.fx?.items || [];
-const depositList = () => S.deposits?.items || [];
-const realtyList = () => S.realty?.items || [];
-function bestDeposit(amount = S.dep.amount) {
-  return [...depositList()]
-    .filter((d) => (!d.currency || d.currency === 'RUB') && (!d.min || d.min <= amount) && (!d.max || d.max >= amount))
-    .sort((a, b) => (b.rate || 0) - (a.rate || 0))[0] || null;
-}
-const findCrypto = (id) => cryptoList().find((c) => c.id === id);
-const findStock = (id) => stockList().find((s) => s.id === id);
-const findMetal = (id) => metalList().find((m) => m.id === id);
-const findFx = (code) => fxList().find((f) => f.code === code);
-const keyRateValue = () => S.market?.keyRate?.value ?? S.deposits?.keyRate?.value ?? 0;
-
-/* ------------------------------------------------------------------ data */
-async function fetchJson(url, timeout = 30000) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeout);
-  try {
-    const res = await fetch(url, { headers: { Accept: 'application/json' }, cache: 'no-store', signal: controller.signal });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return await res.json();
-  } finally {
-    clearTimeout(timer);
+    if(state.cryptoUnit!=="USD"){
+      points=points.flatMap(p=>{
+        const rate=fxRateOn(p.t);
+        return rate?[{...p,c:p.c*rate}]:[];
+      });
+      unit=state.cryptoUnit;
+      name=(name ? name + " и " : "") + "ЦБ РФ";
+    }
+  }else if(detail && key.startsWith("metal:") && page==="metals" && state.metalUnit==="oz"){
+    points=points.map(p=>({...p,c:p.c*31.1034768}));
+    unit="RUB/oz";
   }
+  if(points.length<2 || !points.some(p=>p.t!==points[0].t))return null;
+  return {...source,source:name,unit,points};
 }
-async function refresh({ silent = false, marketOnly = false, force = false } = {}) {
-  if (S.refreshing) return;
-  S.refreshing = true;
-  document.body.classList.add('is-refreshing');
-  const jobs = [['market', `/api/market${force ? '?force=1' : ''}`, 'рыночные котировки', 30000]];
-  if (!marketOnly) {
-    jobs.push(
-      ['deposits', '/api/deposits', 'вклады банков', 60000],
-      ['cards', '/api/cards', 'карты банков', 30000],
-      ['texts', '/api/texts', 'тексты разделов', 20000],
-      ['realty', '/api/realty', 'недвижимость', 45000],
-    );
-  }
-  jobs.forEach(([key]) => { S.pending[key] = !S[key]; });
-  const results = await Promise.all(jobs.map(async ([key, url, label, timeout]) => {
+async function ensureHistory(key) {
+  if (histories[key]?.points?.length >= 2) return histories[key];
+  if (historyRequests.has(key)) return historyRequests.get(key);
+  const sep = key.indexOf(":");
+  if (sep < 0) return null;
+  const kind = key.slice(0, sep), id = key.slice(sep + 1);
+  if (!["fx", "metal", "crypto", "stock"].includes(kind)) return null;
+  const promise = (async () => {
     try {
-      S[key] = await fetchJson(url, timeout);
-      if (key === 'realty') trackAllRealtyPrices();
-      delete S.errors[key];
-      S.pending[key] = false;
-      if (key === 'market') S.loading = false;
-      const typing = ['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName)
-        && document.activeElement.closest('#view');
-      if (!typing) render();
-      updateSideStatus();
-      return true;
-    } catch (err) {
-      S.errors[key] = label;
-      S.pending[key] = false;
-      if (key === 'market') S.loading = false;
-      const typing = ['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName)
-        && document.activeElement.closest('#view');
-      if (!typing) render();
-      updateSideStatus();
-      return false;
-    }
-  }));
-  S.loading = false;
-  S.refreshing = false;
-  document.body.classList.remove('is-refreshing');
-  render();
-  updateSideStatus();
-  if (!silent) {
-    if (results.every((ok) => !ok)) toast('Нет связи с источниками данных', true);
-    else toast(`Данные обновлены в ${new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`);
+      const res = await fetch(`/api/history?kind=${encodeURIComponent(kind)}&id=${encodeURIComponent(id)}&range=1y`, { cache: "no-store" });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (data?.points?.length >= 2) {
+        histories[key] = data;
+        return data;
+      }
+    } catch {}
+    return null;
+  })().finally(() => historyRequests.delete(key));
+  historyRequests.set(key, promise);
+  return promise;
+}
+function dailyPercent(t, x) {
+  if (t !== "crypto" || state.cryptoUnit === "USD" || !finite(x.change24h))
+    return x.change24h;
+  const stamp = metadata.market.updated.crypto;
+  const yesterday = new Date(Date.parse(stamp) - 86400000).toISOString();
+  const todayRate = fxRateOn(stamp),
+    priorRate = fxRateOn(yesterday);
+  return todayRate && priorRate
+    ? (((1 + x.change24h / 100) * todayRate) / priorRate - 1) * 100
+    : null;
+}
+const getValue = (t, x) => {
+  if (t === "fx") return `${fmt(x.value, x.value < 1 ? 4 : 2)} ₽`;
+  if (t === "metal") return `${money(x.price, 2)}/г`;
+  if (t === "crypto" && state.cryptoUnit !== "USD") {
+    const price = x.price * fxRateOn(metadata.market.updated.crypto);
+    return `${fmt(price, price < 1 ? 5 : 2)} ${unitSymbol[state.cryptoUnit]}`;
   }
-}
-
-/* ------------------------------------------------------------------ money math */
-function depositCalc(p, at = new Date()) {
-  const start = parseDate(p.date);
-  const months = Math.max(1, Number(p.months) || 12);
-  const end = addMonths(start, months);
-  const keyRate = keyRateValue();
-  const stop = at < end ? at : end;
-  const years = Math.max(0, daysBetween(start, stop) / 365);
-  const termYears = months / 12;
-  const r = (Number(p.rate) || 0) / 100;
-  const n = p.cap === 'month' ? 12 : p.cap === 'quarter' ? 4 : 0;
-  const grossAt = (y) => (n ? p.amount * (Math.pow(1 + r / n, n * y) - 1) : p.amount * r * y);
-  const gross = grossAt(years);
-  const fullGross = grossAt(termYears);
-  const tax = Math.max(0, fullGross - 1e6 * (keyRate / 100)) * 0.13;
-  return {
-    value: p.amount + gross,
-    gross,
-    fullGross,
-    tax,
-    net: p.amount + fullGross - tax,
-    end,
-    termYears,
-    years,
-    matured: at >= end,
-  };
-}
-
-function valuation() {
-  const now = new Date();
-  const depRate = keyRateValue();
-  const rows = (S.portfolio || []).map((p) => {
-    let cur = 0;
-    let prev = 0;
-    let cost = 0;
-    let name = p.name || 'Актив';
-    let sub = '';
-    let url = '';
-    let metalCls = '';
-
-    if (p.kind === 'crypto') {
-      const c = findCrypto(p.assetId);
-      name = c?.name || p.name || p.assetId;
-      const px = c ? rub(c.price) : 0;
-      cur = px ? p.qty * px : p.qty * p.buy;
-      const d = c?.change24h || 0;
-      prev = d !== -100 ? cur / (1 + d / 100) : cur;
-      cost = p.qty * p.buy;
-      sub = `${qtyText(p.qty)} ${esc(c?.symbol || '')} · покупка ${money(p.buy)}`;
-      url = c?.tradeUrl || '';
-    } else if (p.kind === 'metal') {
-      const m = findMetal(p.assetId);
-      name = m?.name || p.name || p.assetId;
-      const px = m?.price || 0;
-      cur = px ? p.qty * px : p.qty * p.buy;
-      const d = m?.change24h || 0;
-      prev = d !== -100 ? cur / (1 + d / 100) : cur;
-      cost = p.qty * p.buy;
-      sub = `${qtyText(p.qty)} г · покупка ${money(p.buy)}/г`;
-      url = 'https://www.cbr.ru/hd_base/metall/';
-      metalCls = p.assetId === 'XAU' ? 'coin--gold' : p.assetId === 'XAG' ? 'coin--silver' : 'coin--platinum';
-    } else if (p.kind === 'fx') {
-      const f = findFx(p.assetId);
-      name = f?.name || p.name || p.assetId;
-      const px = f?.value || 0;
-      cur = px ? p.qty * px : p.qty * p.buy;
-      const d = f?.change24h || 0;
-      prev = d !== -100 ? cur / (1 + d / 100) : cur;
-      cost = p.qty * p.buy;
-      sub = `${qtyText(p.qty)} ${p.assetId} · покупка ${money(p.buy)}`;
-      url = 'https://www.cbr.ru/currency_base/daily/';
-      metalCls = 'coin--silver';
-    } else {
-      const d = depositCalc(p, now);
-      name = p.name || 'Вклад';
-      cur = d.value;
-      prev = cur;
-      cost = p.amount;
-      sub = `${esc(p.bank || 'Банк')} · ${num(p.rate, 2)}% · ${p.months} мес · ${d.matured ? 'закрыт' : 'до ' + d.end.toLocaleDateString('ru-RU')}`;
-      url = p.url || '';
-      metalCls = 'coin--gold';
-    }
-
-    const pnl = cur - cost;
-    return {
-      p,
-      name,
-      sub,
-      url,
-      metalCls,
-      cur,
-      prev,
-      cost,
-      pnl,
-      pnlPct: cost ? (pnl / cost) * 100 : 0,
-      kindLabel: p.kind === 'crypto' ? 'Криптовалюта' : p.kind === 'metal' ? 'Драгметалл' : p.kind === 'fx' ? 'Валюта' : 'Вклад',
-      iconText: p.kind === 'crypto' ? (findCrypto(p.assetId)?.symbol || 'C') : p.kind === 'metal' || p.kind === 'fx' ? p.assetId : '₽',
-    };
-  }).sort((a, b) => b.cur - a.cur);
-
-  const value = rows.reduce((s, r) => s + r.cur, 0);
-  const invested = rows.reduce((s, r) => s + r.cost, 0);
-  const prevValue = rows.reduce((s, r) => s + r.prev, 0);
-  const pnl = value - invested;
-  const flows = [];
-  rows.forEach((r) => {
-    if (r.cost > 0) flows.push({ t: parseDate(r.p.date).getTime(), a: -r.cost });
+  if (t === "crypto" || x.currency === "USD")
+    return `${fmt(x.price, x.price < 1 ? 5 : 2)} $`;
+  return money(x.price, 2);
+};
+const state = {
+  cryptoUnit: "USD",
+  metalUnit: "gram", exchange: "", propertyView: "cards", sparks:true,
+  bank:"",depositSort:"rate",depositView:"list",depositTrend:false,realtyTrend:false,
+  fxCode: "USD", fxAmount: "100", fxFromRub: false,
+  detailPeriod: 30,
+  city: "",
+  rooms: "",
+  reSource: "",
+  sort: "",
+  limit: 30,
+  amount: 500000,
+  months: 12,
+  term: false,
+  asset: null,
+};
+try {
+  state.cryptoUnit = localStorage.getItem("monetka.crypto.unit") === "RUB" ? "RUB" : "USD";
+} catch {}
+let page = "home",
+  lastPage = "",
+  trigger = null;
+const reduced = () => matchMedia("(prefers-reduced-motion:reduce)").matches;
+document.addEventListener(
+  "pointerdown",
+  () => document.body.classList.add("pointer"),
+  { passive: true },
+);
+document.addEventListener(
+  "keydown",
+  () => document.body.classList.remove("pointer"),
+  true,
+);
+const motionEase="cubic-bezier(.2,.78,.22,1)";
+function enterBlocks(nodes) {
+  if(reduced())return;
+  Array.from(nodes).slice(0,12).forEach((el,i)=>{
+    el.animate([{opacity:0,translate:"0 9px"},{opacity:1,translate:"0 0"}],
+      {duration:280,delay:Math.min(i,5)*24,easing:motionEase,fill:"backwards"});
   });
-  if (value > 0) flows.push({ t: Date.now(), a: value });
-  const irr = rows.length ? xirr(flows) : null;
-
-  return {
-    rows,
-    value,
-    invested,
-    pnl,
-    pnlPct: invested ? (pnl / invested) * 100 : 0,
-    changeDay: value - prevValue,
-    changePct: prevValue ? ((value - prevValue) / prevValue) * 100 : 0,
-    irr,
-    depositIncome: rows.filter((r) => r.p.kind === 'deposit').reduce((s, r) => s + depositCalc(r.p).gross, 0),
-  };
 }
-
-function xirr(flows) {
-  if (!flows || flows.length < 2) return null;
-  const t0 = Math.min(...flows.map((f) => f.t));
-  const f = (r) => flows.reduce((s, x) => s + x.a / Math.pow(1 + r, (x.t - t0) / YEAR), 0);
-  let lo = -0.9999;
-  let hi = 10;
-  let flo = f(lo);
-  let fhi = f(hi);
-  if (!isFinite(flo) || !isFinite(fhi) || flo * fhi > 0) return null;
-  for (let i = 0; i < 90; i++) {
-    const mid = (lo + hi) / 2;
-    const fm = f(mid);
-    if (Math.abs(fm) < 1e-7) return mid;
-    if (flo * fm <= 0) { hi = mid; fhi = fm; } else { lo = mid; flo = fm; }
-  }
-  return (lo + hi) / 2;
+function animateIn(el){
+  if(el===main){
+    const sections=main.querySelectorAll(":scope > header,:scope > section:not(.market-section):not(:has(.catalog-toolbar)),.catalog-toolbar,.widget-grid > .watch-widget,.instrument-head,.instrument-grid > *");
+    enterBlocks(sections);
+  }else enterBlocks([el]);
 }
-
-/* ------------------------------------------------------------------ templates: shared */
-function sourceWarning() {
-  const bad = [];
-  const m = S.market;
-  if (m) {
-    if (m.crypto?.meta?.ok === false) bad.push('криптовалюта');
-    if (m.metals?.meta?.ok === false) bad.push('драгметаллы');
-    if (m.stocks?.meta?.ok === false) bad.push('акции');
-    if (m.fx?.meta?.ok === false) bad.push('курсы валют');
-  }
-  if (S.deposits?.meta?.ok === false) bad.push('вклады');
-  if (S.realty?.meta?.ok === false) bad.push('недвижимость');
-  if (!bad.length) return '';
-  return `<div class="alert">${icon('shield')}<div><strong>Не удалось обновить: ${bad.join(', ')}.</strong> Показаны последние сохранённые данные из кэша. <a href="#" class="link-more" data-action="refresh">Повторить</a></div></div>`;
+const resultSelector=".market-item,button.deposit-row,.property-row[data-realty],a.account-row";
+function resultKey(row){return row.dataset.asset || row.dataset.deposit || row.dataset.realty || row.getAttribute("href")}
+function resultPositions(host){
+  if(!host || reduced())return new Map();
+  return new Map(Array.from(host.querySelectorAll(resultSelector),row=>[resultKey(row),row.getBoundingClientRect()]));
 }
-function skeletonLine(className = '') {
-  return `<span class="skeleton ${className}" aria-hidden="true"></span>`;
-}
-
-function skeletonTable(rows = 7) {
-  return `<div class="card table-card sk-table" aria-hidden="true">
-    <div class="sk-table-head">${skeletonLine('sk-cell sk-cell--wide')}${skeletonLine('sk-cell')}${skeletonLine('sk-cell')}${skeletonLine('sk-cell sk-cell--short')}</div>
-    ${Array.from({ length: rows }, () => `<div class="sk-table-row"><div class="sk-asset">${skeletonLine('sk-avatar')}<div>${skeletonLine('sk-name')}${skeletonLine('sk-caption')}</div></div>${skeletonLine('sk-value')}${skeletonLine('sk-value sk-value--short')}${skeletonLine('sk-spark')}</div>`).join('')}
-  </div>`;
-}
-
-function loadingView(kind = 'market') {
-  const key = ['home', 'portfolio', 'metals'].includes(kind) ? 'market' : kind;
-  if (S.pending?.[key]) {
-    const heading = `<div class="sk-page-head" aria-hidden="true">${skeletonLine('sk-title')}${skeletonLine('sk-button')}</div>`;
-    let content = skeletonTable();
-
-    if (kind === 'home') {
-      content = `<div class="sk-hero" aria-hidden="true"><div>${skeletonLine('sk-caption')}${skeletonLine('sk-title sk-title--hero')}${skeletonLine('sk-copy')}${skeletonLine('sk-button')}</div>${skeletonLine('sk-hero-side')}</div><div class="sk-home-grid" aria-hidden="true">${Array.from({ length: 6 }, () => `<div class="card sk-home-card">${skeletonLine('sk-caption')}${skeletonLine('sk-metric')}${skeletonLine('sk-copy')}${skeletonLine('sk-spark')}</div>`).join('')}</div>`;
-    } else if (kind === 'realty') {
-      content = `<div class="sk-stats" aria-hidden="true">${Array.from({ length: 3 }, () => `<div class="card sk-stat">${skeletonLine('sk-caption')}${skeletonLine('sk-metric')}${skeletonLine('sk-copy')}</div>`).join('')}</div><div class="sk-filters" aria-hidden="true">${skeletonLine('sk-filter sk-filter--wide')}${skeletonLine('sk-filter')}${skeletonLine('sk-filter')}${skeletonLine('sk-filter')}</div><div class="sk-re-grid" aria-hidden="true">${Array.from({ length: 6 }, () => `<div class="re-card sk-re-card">${skeletonLine('sk-re-image')}<div class="sk-re-body">${skeletonLine('sk-name')}${skeletonLine('sk-caption')}${skeletonLine('sk-caption sk-copy--short')}</div></div>`).join('')}</div>`;
-    } else if (kind === 'deposits') {
-      content = `<div class="sk-filters" aria-hidden="true">${skeletonLine('sk-filter')}${skeletonLine('sk-filter')}${skeletonLine('sk-filter sk-filter--wide')}</div><div class="sk-deposits" aria-hidden="true">${Array.from({ length: 6 }, () => `<div class="offer sk-offer">${skeletonLine('sk-avatar')}<div>${skeletonLine('sk-name')}${skeletonLine('sk-caption')}${skeletonLine('sk-copy')}</div>${skeletonLine('sk-rate')}</div>`).join('')}</div>`;
-    } else if (kind === 'metals') {
-      content = `<div class="sk-metal-grid" aria-hidden="true">${Array.from({ length: 4 }, () => `<div class="card sk-metal-card">${skeletonLine('sk-caption')}${skeletonLine('sk-metric')}${skeletonLine('sk-copy')}${skeletonLine('sk-spark')}</div>`).join('')}</div>${skeletonTable(5)}`;
+function animateResults(host,before){
+  if(!host || reduced())return;
+  const fresh=[];
+  for(const row of host.querySelectorAll(resultSelector)){
+    const old=before.get(resultKey(row));
+    if(!old){fresh.push(row);continue}
+    const next=row.getBoundingClientRect(),x=old.left-next.left,y=old.top-next.top;
+    if(Math.abs(x)+Math.abs(y)>1 && next.top<innerHeight+40 && next.bottom>0){
+      row.animate([{translate:`${x}px ${y}px`,opacity:.7},{translate:"0 0",opacity:1}],{duration:260,easing:motionEase});
     }
-
-    return `<div class="sk-page" role="status" aria-label="Загружаем данные" aria-busy="true">${kind === 'home' ? '' : heading}${content}</div>`;
   }
-  return `<div class="empty-state">
-    <h3>Не удалось загрузить данные</h3>
-    <p>Проверьте интернет-соединение и попробуйте снова.</p>
-    <button class="btn" data-action="refresh">Повторить</button>
-  </div>`;
+  enterBlocks(fresh);
 }
-function sourcePill(label, meta) {
-  const cls = meta?.ok === false ? 'pill--warn' : 'pill--mint';
-  return `<span class="pill ${cls}"><span class="dot"></span>${esc(label)}</span>`;
-}
-/* ------------------------------------------------------------------ pages: home */
-function homePage() {
-  if (!S.market) return loadingView('home');
-  const { crypto, metals, fx } = S.market;
-  const usd = fx.items.find((i) => i.code === 'USD');
-  const eur = fx.items.find((i) => i.code === 'EUR');
-  const cny = fx.items.find((i) => i.code === 'CNY');
-  const xau = metals.items.find((m) => m.code === 'XAU');
-  const xag = metals.items.find((m) => m.code === 'XAG');
-  const xpt = metals.items.find((m) => m.code === 'XPT');
-  const keyRate = S.deposits?.keyRate?.value;
-  const btc = crypto.items[0];
-  const eth = crypto.items.find((c) => c.symbol === 'ETH');
-  const sol = crypto.items.find((c) => c.symbol === 'SOL');
-  const topStocks = [...stockList()].sort((a, b) => (b.turnover || 0) - (a.turnover || 0)).slice(0, 2);
-  const topDep = bestDeposit();
-  const depP = topDep ? Math.max(8, Math.min(100, (topDep.rate / 30) * 100)) : 0;
-  const msk = S.realty?.stats?.moscow;
-  const russia = S.realty?.stats?.russia;
-  const bestCrypto = [...crypto.items].sort((a, b) => (b.change24h || 0) - (a.change24h || 0))[0];
-  const summaryNotes = [];
-  if (topDep) summaryNotes.push(`Лучшая ставка — <b>${num(topDep.rate, 2)}%</b> у <b>${esc(topDep.bank)}</b>.`);
-  if (xau) summaryNotes.push(`Золото ${chg(xau.change24h)} за день, <b>${money(xau.price)}</b>/г.`);
-  if (btc) summaryNotes.push(`BTC ${chg(btc.change24h)} за сутки, <b>${money(rub(btc.price))}</b>.`);
-  if (!summaryNotes.length && bestCrypto) summaryNotes.push(`Лидер суток — <b>${esc(bestCrypto.name)}</b>, ${chg(bestCrypto.change24h)}.`);
-  const tools = `<div class="bento-tools">
-    <button class="bento-grip" type="button" data-home-drag aria-label="Перетащить карточку" title="Перетащить">⠿</button>
-    <button class="bento-remove" type="button" data-remove-home aria-label="Убрать карточку" title="Убрать">${icon('close')}</button>
-  </div>`;
-
-  return `
-  ${sourceWarning()}
-  <section class="hero">
-    <div class="hero-copy">
-      <span class="eyebrow">Обзор рынка</span>
-      <h1><span class="hero-line"><span>Курс, ставка и цена метра</span></span><span class="hero-line"><em>на одном экране</em></span></h1>
-      <p>Пять рынков в одном расчёте: крипта и валюта по бирже, металлы и ставка ЦБ, вклады банков и объявления по всей России.</p>
-      <div class="hero-actions">
-        <a class="btn" href="#/crypto">Смотреть рынки ${icon('arrow')}</a>
-        <a class="btn btn--ghost" href="#/deposits">Сравнить вклады</a>
-      </div>
-    </div>
-    <div class="hero-figures">
-      ${usd ? `<a class="hero-figure" href="#/fx">
-        <span class="fig-label">USD · ЦБ РФ</span>
-        <span class="fig-value">${num(usd.value, 2)} ₽</span>
-        <span class="fig-meta">${chg(usd.change24h)} за день</span>
-      </a>` : ''}
-      ${eur ? `<a class="hero-figure" href="#/fx">
-        <span class="fig-label">EUR · ЦБ РФ</span>
-        <span class="fig-value">${num(eur.value, 2)} ₽</span>
-        <span class="fig-meta">${chg(eur.change24h)} за день</span>
-      </a>` : ''}
-      ${xau ? `<a class="hero-figure" href="#/metals">
-        <span class="fig-label">Золото · ЦБ РФ</span>
-        <span class="fig-value">${money(xau.price)}</span>
-        <span class="fig-meta">${chg(xau.change24h)} за день</span>
-      </a>` : ''}
-      ${keyRate ? `<a class="hero-figure" href="#/deposits">
-        <span class="fig-label">Ключевая ставка</span>
-        <span class="fig-value">${num(keyRate, 2)}%</span>
-        <span class="fig-meta">ЦБ РФ</span>
-      </a>` : ''}
-    </div>
-  </section>
-
-  <div class="home-tools">
-    <details class="add-card">
-      <summary class="btn btn--ghost btn--sm">${icon('plus')} Карточка</summary>
-      <div class="add-card-menu" id="home-add-menu"></div>
-    </details>
-  </div>
-
-  <section class="bento" aria-label="Главное на рынках">
-    <article class="bento-card bento-card--deposit card card--click" data-home-card="deposits" data-go="#/deposits" tabindex="0" role="link">
-      ${tools}
-      <header class="bento-head">
-        <span class="bento-label">${icon('bank')} Вклады</span>
-        <span class="bento-meta">${ruPlural(depositList().length, 'предложение', 'предложения', 'предложений')}</span>
-      </header>
-      <div class="bento-deposit">
-        <div class="gauge">
-          <svg viewBox="0 0 120 120" aria-hidden="true">
-            <circle class="gauge-bg" cx="60" cy="60" r="52" pathLength="100"/>
-            <circle class="gauge-val" cx="60" cy="60" r="52" pathLength="100" style="--p:${depP.toFixed(1)}"/>
-          </svg>
-          <div class="gauge-center"><b>${topDep ? num(topDep.rate, 2) + '%' : '—'}</b><span>годовых</span></div>
-        </div>
-        <div class="bento-copy">
-          <span class="bento-kicker">Лучшая ставка</span>
-          <div class="bento-title">${topDep ? esc(topDep.bank) : 'Нет данных'}</div>
-          <div class="bento-sub">${topDep ? `${esc(depositTermText(topDep))} · ${esc(depositAmountText(topDep))}` : 'Обновите данные'}</div>
-          <div class="bento-note">${depositList()[1] ? `Далее ${num(depositList()[1].rate, 2)}% — ${esc(depositList()[1].bank)}` : ''}</div>
-        </div>
-      </div>
-      <footer class="bento-foot"><span>Сравнить все</span>${icon('arrow')}</footer>
-    </article>
-
-    <article class="bento-card bento-card--crypto card card--click" data-home-card="crypto" data-go="#/crypto" tabindex="0" role="link">
-      ${tools}
-      <header class="bento-head">
-        <span class="bento-label">${icon('crypto')} Криптовалюта</span>
-        <span class="bento-meta">Bybit · 24ч</span>
-      </header>
-      ${btc ? `
-        <div class="bento-price-row">
-          <div class="bento-price">${money(rub(btc.price))}</div>
-          <div class="bento-delta">${chg(btc.change24h)}</div>
-        </div>
-        <div class="bento-spark">${sparkline(btc.spark, btc.change24h >= 0 ? '#0fa97d' : '#e8564b', 380, 78)}</div>
-        <div class="pair-row">
-          ${eth ? `<span class="pair">${cryptoIcon(eth)}<span>ETH</span><b>${money(rub(eth.price))}</b></span>` : ''}
-          ${sol ? `<span class="pair">${cryptoIcon(sol)}<span>SOL</span><b>${money(rub(sol.price))}</b></span>` : ''}
-        </div>
-      ` : '<div class="bento-delta muted">Нет данных</div>'}
-      <footer class="bento-foot"><span>Все активы</span>${icon('arrow')}</footer>
-    </article>
-
-    <article class="bento-card bento-card--realty card card--click" data-home-card="realty" data-go="#/realty" tabindex="0" role="link">
-      ${tools}
-      <header class="bento-head">
-        <span class="bento-label">${icon('building')} Недвижимость</span>
-        <span class="bento-meta">${realtyList().length ? num(realtyList().length, 0) + ' объявл.' : 'Рынок'}</span>
-      </header>
-      <div class="map-grid" aria-hidden="true">${Array.from({ length: 20 }, (_, i) => `<span style="--i:${i}"></span>`).join('')}</div>
-      ${msk ? `
-        <div class="bento-price">${money(msk.avgM2)}<small>/м²</small></div>
-        <div class="bento-sub">Москва · квартира ${money(msk.avgPrice)}</div>
-        ${russia ? `<div class="bento-note">Россия · медиана ${money(russia.median)} · ${num(russia.cities, 0)} городов</div>` : ''}
-      ` : '<div class="bento-delta muted">Загружаем цены…</div>'}
-      <footer class="bento-foot"><span>Смотреть объявления</span>${icon('arrow')}</footer>
-    </article>
-
-    <article class="bento-card bento-card--metals card card--click" data-home-card="metals" data-go="#/metals" tabindex="0" role="link">
-      ${tools}
-      <header class="bento-head">
-        <span class="bento-label">${icon('gold')} Драгметаллы</span>
-        <span class="bento-meta">ЦБ РФ · ₽/г</span>
-      </header>
-      <div class="mini-rows">
-        ${[[xau, 'Au'], [xag, 'Ag'], [xpt, 'Pt']].map(([m]) => m ? `<div class="mini-row">${metalIcon(m.code)}<span class="name">${esc(m.name)}</span><span class="price">${money(m.price)}</span><span class="chg">${chg(m.change24h)}</span></div>` : '').join('')}
-      </div>
-      <footer class="bento-foot"><span>Все металлы</span>${icon('arrow')}</footer>
-    </article>
-
-    <article class="bento-card bento-card--fx card card--click" data-home-card="fx" data-go="#/fx" tabindex="0" role="link">
-      ${tools}
-      <header class="bento-head">
-        <span class="bento-label">${icon('fx')} Валюта</span>
-        <span class="bento-meta">ЦБ РФ</span>
-      </header>
-      <div class="mini-rows">
-        ${[['USD', usd, '$'], ['EUR', eur, '€'], ['CNY', cny, '¥']].map(([code, f, sym]) => f ? `<div class="mini-row">${coin(sym, 'coin--silver')}<span class="name">${code}</span><span class="price">${num(f.value, 2)} ₽</span><span class="chg">${chg(f.change24h)}</span></div>` : '').join('')}
-      </div>
-      <footer class="bento-foot"><span>Все курсы</span>${icon('arrow')}</footer>
-    </article>
-
-    <article class="bento-card bento-card--stocks card card--click" data-home-card="stocks" data-go="#/stocks" tabindex="0" role="link">
-      ${tools}
-      <header class="bento-head">
-        <span class="bento-label">${icon('chart')} Акции</span>
-        <span class="bento-meta">MOEX · сегодня</span>
-      </header>
-      <div class="mini-rows">
-        ${topStocks.map((s) => `<div class="mini-row">${stockIcon(s)}<span class="name">${esc(s.name)}</span><span class="price">${stockMoney(s)}</span><span class="chg">${chg(s.change24h)}</span></div>`).join('') || '<div class="muted">Нет данных</div>'}
-      </div>
-      <footer class="bento-foot"><span>Все бумаги</span>${icon('arrow')}</footer>
-    </article>
-
-    <article class="bento-card bento-card--summary card" data-home-card="summary">
-      ${tools}
-      <header class="bento-head">
-        <span class="bento-label">${icon('spark')} Сводка</span>
-        <span class="bento-meta">live</span>
-      </header>
-      <div class="summary-notes">
-        ${summaryNotes.map((n) => `<div class="summary-note">${icon('spark')}<span>${n}</span></div>`).join('')}
-      </div>
-    </article>
-  </section>`;
-}
-
-/* ------------------------------------------------------------------ pages: crypto */
-function cryptoPage() {
-  if (!S.market) return loadingView('market');
-  const meta = S.market.crypto.meta;
-  const provider = meta?.provider || S.market.crypto.provider || 'Bybit';
-  return `
-  ${sourceWarning()}
-  <div class="page-head">
-    <div><h1>Криптовалюта</h1></div>
-    <div class="head-meta">${sourcePill(provider, meta)}<button class="btn btn--ghost btn--sm" data-action="refresh">${icon('refresh')} Обновить</button></div>
-  </div>
-  <div class="card table-card">
-    <div class="table-wrap">
-      <table class="data data--crypto">
-        <thead><tr><th>#</th><th>Актив</th><th class="num">Цена</th><th class="num">24 часа</th><th>7 дней</th><th class="num">Оборот 24ч</th><th>Купить</th><th></th></tr></thead>
-        <tbody>
-        ${cryptoList().map((c, i) => {
-          const rubPrice = rub(c.price);
-          return `<tr class="row-click" data-chart="crypto:${esc(c.id)}">
-            <td class="muted">${i + 1}</td>
-            <td><div class="asset-cell">${cryptoIcon(c)}<span class="txt"><b>${esc(c.name)}</b><small>${esc(c.symbol)} · $${price(c.price)}</small></span></div></td>
-            <td class="num"><b>${money(rubPrice)}</b></td>
-            <td class="num">${chg(c.change24h)}</td>
-            <td style="width:120px"><button class="spark-btn" type="button" data-chart="crypto:${esc(c.id)}" title="Открыть график" aria-label="Открыть график ${esc(c.name)}">${sparkline(c.spark, (c.change24h || 0) >= 0 ? '#0fa97d' : '#e8564b', 120, 34)}</button></td>
-            <td class="num muted">${money(c.volume ? rub(c.volume) : null, 0)}</td>
-            <td>${c.tradeUrl ? `<a class="buy-link" href="${esc(c.tradeUrl)}" ${clickTrack('crypto', c.id, `${c.name} (${c.symbol})`)} target="_blank" rel="noopener">Купить ${icon('ext')}</a>` : '<span class="muted">—</span>'}</td>
-            <td><div class="row-actions">
-              <button class="icon-btn" data-chart="crypto:${esc(c.id)}" title="График" aria-label="График ${esc(c.name)}">${icon('chart')}</button>
-            </div></td>
-          </tr>`;
-        }).join('')}
-        </tbody>
-      </table>
-    </div>
-  </div>
-  <p class="muted" style="font-size:11px;margin-top:12px">Данные Bybit обновляются каждые 2 минуты, кэш — на случай недоступности API. Рублёвая цена = цена в USD × курс ЦБ РФ (${num(usdRate(), 2)} ₽). Ссылки ведут на Bybit; проверяйте комиссии и лимиты перед сделкой.</p>`;
-}
-
-/* ------------------------------------------------------------------ pages: metals */
-function metalsPage() {
-  if (!S.market) return loadingView('metals');
-  const meta = S.market.metals.meta;
-  return `
-  ${sourceWarning()}
-  <div class="page-head">
-    <div><h1>Драгметаллы</h1></div>
-    <div class="head-meta">${sourcePill('ЦБ РФ', meta)}<button class="btn btn--ghost btn--sm" data-action="refresh">${icon('refresh')} Обновить</button></div>
-  </div>
-  <div class="metal-cards">
-    ${metalList().map((m) => `<article class="card metal-card row-click" data-chart="metal:${esc(m.id)}" tabindex="0" role="button" aria-label="График и информация: ${esc(m.name)}">
-      <div class="top">${metalIcon(m.code)}<b>${esc(m.name)}</b><span class="badge badge--gold" style="margin-left:auto">${esc(m.code)}</span></div>
-      <div class="price">${money(m.price)}<small> /г</small></div>
-      <div class="sub">₽/унция: ${money(m.ozRub)} · $/унция: ${num(m.ozUsd, 2)}</div>
-      <div class="chg">${chg(m.change24h)} <span class="muted">за день</span></div>
-      <button class="spark-btn" type="button" data-chart="metal:${esc(m.id)}" title="Открыть график" aria-label="Открыть график ${esc(m.name)}">${sparkline(m.spark, m.change24h >= 0 ? '#0fa97d' : '#e8564b', 240, 38)}</button>
-      <div class="card-foot"><button class="link-more" data-chart="metal:${esc(m.id)}" style="border:0;background:none;padding:0">График ${icon('chart')}</button>${ext('https://www.cbr.ru/hd_base/metall/', 'Котировки ЦБ РФ', 'chev-link')}</div>
-    </article>`).join('')}
-  </div>
-  <div class="card table-card">
-    <div class="table-wrap">
-      <table class="data data--metals">
-        <thead><tr><th>Металл</th><th class="num">₽ / грамм</th><th class="num">₽ / унция</th><th class="num">$ / унция</th><th class="num">За день</th><th>Котировка</th><th></th></tr></thead>
-        <tbody>
-        ${metalList().map((m) => `<tr class="row-click" data-chart="metal:${esc(m.id)}">
-          <td><div class="asset-cell">${metalIcon(m.code)}<span class="txt"><b>${esc(m.name)}</b><small>${esc(m.code)}</small></span></div></td>
-          <td class="num"><b>${money(m.price)}</b></td>
-          <td class="num">${money(m.ozRub)}</td>
-          <td class="num">$${num(m.ozUsd, 2)}</td>
-          <td class="num">${chg(m.change24h)}</td>
-          <td class="muted">ЦБ РФ, ${esc(m.date)}</td>
-          <td><div class="row-actions"><button class="icon-btn" data-chart="metal:${esc(m.id)}" title="График" aria-label="График ${esc(m.name)}">${icon('chart')}</button></div></td>
-        </tr>`).join('')}
-        </tbody>
-      </table>
-    </div>
-  </div>
-  <p class="muted" style="font-size:11px;margin-top:12px">ЦБ РФ публикует учётные цены на драгметаллы ежедневно. В банке цена покупки/продажи отличается от учётной — уточняйте в отделении.</p>`;
-}
-
-/* ------------------------------------------------------------------ pages: stocks */
-const STOCK_SORTS = {
-  turnover: (a, b) => (b.turnover || 0) - (a.turnover || 0),
-  change: (a, b) => (b.change24h || 0) - (a.change24h || 0),
-  price: (a, b) => a.price - b.price,
-  name: (a, b) => a.name.localeCompare(b.name, 'ru'),
-};
-
-function stockBuyMenu(s) {
-  const links = s.buyLinks || [];
-  if (!links.length) return '<span class="muted">—</span>';
-  return `<div class="buy-links">${links.map((l) => `<a href="${esc(l.url)}" ${clickTrack('stocks', s.id, `${s.name} (${s.ticker})`)} target="_blank" rel="noopener">${esc(l.label)}${icon('ext')}</a>`).join('')}</div>`;
-}
-
-function stockRowsHtml() {
-  const q = S.stocks.q.trim().toLowerCase();
-  const items = stockList()
-    .filter((s) => !q || `${s.name} ${s.ticker}`.toLowerCase().includes(q))
-    .sort(STOCK_SORTS[S.stocks.sort] || STOCK_SORTS.turnover);
-  if (!items.length) return '<tr><td colspan="6" class="muted" style="text-align:center;padding:18px">Ничего не найдено</td></tr>';
-  return items.map((s, i) => `<tr class="row-click" data-chart="stock:${esc(s.id)}">
-    <td class="muted">${i + 1}</td>
-    <td><div class="asset-cell">${stockIcon(s)}<span class="txt"><b>${esc(s.name)}</b><small>${esc(s.ticker)} · ${esc(s.market || 'MOEX')}${s.stale ? ' · кэш' : ''}</small></span></div></td>
-    <td class="num"><b>${stockMoney(s)}</b></td>
-    <td class="num">${chg(s.change24h)}</td>
-    <td style="width:120px"><span class="spark-slot" data-spark-stock="${esc(s.id)}"></span></td>
-    <td class="num muted">${s.turnover ? money(s.turnover, 0) : '—'}</td>
-  </tr>`).join('');
-}
-
-function stocksPage() {
-  if (!S.market) return loadingView('market');
-  const block = S.market.stocks || {};
-  const meta = block.meta;
-  const provider = meta?.provider || block.provider || 'MOEX';
-  const items = stockList();
-  return `
-  ${sourceWarning()}
-  <div class="page-head">
-    <div><h1>Акции</h1></div>
-    <div class="head-meta">${sourcePill(provider, meta)}<button class="btn btn--ghost btn--sm" data-action="refresh">${icon('refresh')} Обновить</button></div>
-  </div>
-  ${items.length ? `<div class="filters">
-    <input type="search" id="stocks-q" placeholder="Название или тикер, например SBER" value="${esc(S.stocks.q)}" autocomplete="off">
-    <select id="stocks-sort" aria-label="Сортировка">
-      <option value="turnover" ${S.stocks.sort === 'turnover' ? 'selected' : ''}>По обороту</option>
-      <option value="change" ${S.stocks.sort === 'change' ? 'selected' : ''}>По изменению за день</option>
-      <option value="price" ${S.stocks.sort === 'price' ? 'selected' : ''}>По цене</option>
-      <option value="name" ${S.stocks.sort === 'name' ? 'selected' : ''}>По названию</option>
-    </select>
-    <span class="muted" style="align-self:center;font-size:12px">${items.length} бумаг</span>
-  </div>
-  <div class="card table-card">
-    <div class="table-wrap">
-      <table class="data data--stocks">
-        <thead><tr><th>#</th><th>Бумага</th><th class="num">Цена</th><th class="num">За день</th><th>7 дней</th><th class="num">Оборот, ₽</th></tr></thead>
-        <tbody id="stocks-rows">${stockRowsHtml()}</tbody>
-      </table>
-    </div>
-  </div>` : `<div class="empty-state"><h3>Котировки акций недоступны</h3><p>MOEX не ответил. Попробуйте обновить данные.</p><button class="btn" data-action="refresh">Повторить</button></div>`}
-  <p class="muted" style="font-size:11px;margin-top:12px">MOEX — российские акции, NASDAQ — мировые (цена в долларах, оборот пересчитан в рубли). Данные справочные и могут отставать от биржи. Логотипы есть у крупнейших компаний, у остальных — тикер. Откройте бумагу, чтобы посмотреть график. Это не инвестиционная рекомендация.</p>`;
-}
-
-/* ------------------------------------------------------------------ pages: fx */
-const FX_CHART_CODES = ['USD', 'EUR', 'CNY', 'GBP', 'CHF', 'JPY', 'TRY', 'KZT', 'BYN', 'AED'];
-
-function fxPage() {
-  if (!S.market) return loadingView('market');
-  const fx = S.market.fx;
-  const liveMeta = fx.liveUpdated ? { ...fx.meta, updated: fx.liveUpdated } : fx.meta;
-  return `
-  ${sourceWarning()}
-  <div class="page-head">
-    <div><h1>Валюта</h1></div>
-    <div class="head-meta">${sourcePill('MOEX · Coinbase · агрегаторы', liveMeta)}<button class="btn btn--ghost btn--sm" data-action="refresh">${icon('refresh')} Обновить</button></div>
-  </div>
-  <div class="card table-card">
-    <div class="table-wrap">
-      <table class="data data--fx">
-        <thead><tr><th>Валюта</th><th class="num">Курс, ₽</th><th class="num">За день</th><th>7 дней</th><th class="num">Было, ₽</th><th>Источник</th></tr></thead>
-        <tbody>
-        ${fx.items.map((f) => `<tr class="${FX_CHART_CODES.includes(f.code) ? 'row-click' : ''}"${FX_CHART_CODES.includes(f.code) ? ` data-chart="fx:${esc(f.code)}"` : ''}>
-          <td><div class="asset-cell">${coin(f.code, 'coin--silver')}<span class="txt"><b>${esc(f.name || f.code)}</b><small>${esc(f.code)}</small></span></div></td>
-          <td class="num"><b>${num(f.value, 4)}</b></td>
-          <td class="num">${chg(f.change24h)}</td>
-          <td style="width:120px">${f.spark?.length > 1 ? `<button class="spark-btn" type="button"${FX_CHART_CODES.includes(f.code) ? ` data-chart="fx:${esc(f.code)}"` : ''} title="Открыть график" aria-label="Открыть график ${esc(f.code)}">${sparkline(f.spark, (f.change24h || 0) >= 0 ? '#0fa97d' : '#e8564b', 120, 34)}</button>` : '<span class="muted">—</span>'}</td>
-          <td class="num muted">${num(f.prev, 4)}</td>
-          <td class="muted">${esc(f.source || '—')}${f.updated ? `<small class="fx-live">${esc(f.updated.slice(11, 16))}</small>` : ''}</td>
-        </tr>`).join('')}
-        </tbody>
-      </table>
-    </div>
-  </div>
-  <p class="muted" style="font-size:11px;margin-top:12px">Курс — самая свежая котировка из доступных источников: MOEX, Coinbase, open.er-api или currency-api. У каждой валюты подписан источник и время обновления. Данные пересобираются каждые 5 минут. График «7 дней» — по официальной истории ЦБ РФ.</p>`;
-}
-
-/* ------------------------------------------------------------------ pages: deposits */
-function ruPlural(n, one, few, many) {
-  const m10 = n % 10, m100 = n % 100;
-  return `${n} ${m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? few : many}`;
-}
-function depositTermText(d) {
-  if (d.termText) return d.termText;
-  if (!d.termDays) return 'срок по условиям';
-  if (d.termDays % 365 === 0) return `${d.termDays / 365} г.`;
-  if (d.termDays % 30 === 0) return `${d.termDays / 30} мес.`;
-  return `${d.termDays} дн.`;
-}
-function depositAmountText(d) {
-  const min = d.min && d.min > 1 ? `от ${money(d.min)}` : '';
-  const max = d.max && d.max < 100000000 ? `до ${money(d.max)}` : '';
-  return [min, max].filter(Boolean).join(' · ') || 'любая сумма';
-}
-function depositIncome(d, amount = S.dep.amount, months = S.dep.months) {
-  return Number(amount) * ((Number(d.rate) || 0) / 100) * (Number(months) / 12);
-}
-function depositFits(d, amount = S.dep.amount) {
-  if (d.currency && d.currency !== 'RUB') return false;
-  if (d.min && amount < d.min) return false;
-  if (d.max && amount > d.max) return false;
-  return true;
-}
-function depositMatches() {
-  return depositList()
-    .filter((d) => depositFits(d))
-    .sort((a, b) => (b.rate || 0) - (a.rate || 0));
-}
-function ensureCalc() {
-  const top = bestDeposit();
-  S.calc = { amount: S.dep.amount, months: S.dep.months, rate: top ? top.rate : 14, cap: 'month' };
-  return S.calc;
-}
-
-function depositRowsHtml() {
-  const items = depositMatches();
-  if (!items.length) return `<div class="empty-state" style="padding:40px 12px">Под эту сумму вкладов нет. Уменьшите сумму — покажем доступные предложения.</div>`;
-  const shown = items.slice(0, S.dep.limit);
-  const html = shown.map((d) => `<article class="offer" data-deposit="${esc(d.id)}" tabindex="0" role="button" aria-label="Подробнее о вкладе ${esc(d.name)}">
-    <div class="offer-logo"><span>${esc((d.bank || 'Б')[0])}</span>${d.logo ? `<img src="${esc(d.logo)}" alt="" referrerpolicy="no-referrer" onload="this.classList.add('is-loaded')" onerror="this.remove()">` : ''}</div>
-    <div class="offer-main">
-      <div class="offer-title"><b title="${esc(d.name)}">${esc(d.name)}</b></div>
-      <div class="offer-bank">${esc(d.bank)}</div>
-      <div class="offer-conditions">
-        <span>${esc(depositAmountText(d))}</span>
-        <span>${esc(depositTermText(d))}</span>
-        <span>${num(d.rate, 2)}% годовых</span>
-      </div>
-      ${d.note ? `<small class="offer-note">${esc(d.note)}</small>` : ''}
-    </div>
-    <div class="offer-rate"><b>${num(d.rate, 2)}%</b><span>≈ ${money(depositIncome(d))} за ${S.dep.months} мес.</span></div>
-    <div class="offer-actions">
-      <span class="offer-chev">${icon('chev')}</span>
-    </div>
-  </article>`).join('');
-  const more = items.length - shown.length;
-  return html + (more > 0 ? `<button class="btn btn--ghost offers-more" data-action="dep-more">Показать ещё ${Math.min(more, S.dep.limit)} из ${more}</button>` : '');
-}
-
-function calcSummaryHtml() {
-  const top = bestDeposit();
-  const amount = S.dep.amount;
-  const months = S.dep.months;
-  if (!top) return '<div class="line muted">Нет вкладов под эту сумму. Уменьшите сумму.</div>';
-  const gross = depositIncome(top, amount, months);
-  const tax = Math.max(0, gross - 1e6 * (keyRateValue() / 100)) * 0.13;
-  return `
-    <div class="line"><span>Лучшее предложение</span><b>${esc(top.bank)}</b></div>
-    <div class="line"><span>Ставка</span><b>${num(top.rate, 2)}% годовых</b></div>
-    <div class="line"><span>Доход за ${months} мес.</span><b>${money(gross)}</b></div>
-    <div class="line"><span>НДФЛ с процентов</span><b>${tax ? '−' + money(tax) : '0 ₽'}</b></div>
-    <div class="total"><span>На руки</span><b>${money(amount + gross - tax)}</b></div>`;
-}
-
-function depositsPage() {
-  if (!S.deposits) return loadingView('deposits');
-  ensureCalc();
-  const items = depositMatches();
-  const banks = new Set(items.map((d) => d.bank)).size;
-  const keyRate = S.deposits.keyRate?.value;
-  const texts = S.texts?.items?.deposits || {};
-  return `
-  ${sourceWarning()}
-  <div class="page-head">
-    <div><h1>${esc(texts.title || 'Вклады банков')}</h1>${texts.sub ? `<p class="page-sub">${esc(texts.sub)}</p>` : ''}</div>
-    <div class="head-meta">
-      ${keyRate ? `<span class="pill pill--mint">${icon('bank')} Ключевая ставка ${num(keyRate, 2)}%</span>` : ''}
-      <button class="btn btn--ghost btn--sm" data-action="refresh">${icon('refresh')} Обновить</button>
-    </div>
-  </div>
-
-  <div class="dep-layout">
-    <div>
-      <div class="dep-filters">
-        <label class="dep-filter"><span>Сумма, ₽</span><input id="dep-amount" type="number" min="1000" step="1000" value="${S.dep.amount}" inputmode="numeric"></label>
-        <label class="dep-filter"><span>Срок, мес.</span><input id="dep-months" type="number" min="1" max="60" step="1" value="${S.dep.months}" inputmode="numeric"></label>
-        <span class="dep-filter-count" id="dep-count">${ruPlural(items.length, 'вклад', 'вклада', 'вкладов')}</span>
-      </div>
-      <div class="offers" id="dep-list">${depositRowsHtml()}</div>
-      <p class="muted" style="font-size:10.5px;margin-top:12px">${esc(texts.note || 'Ставка и доход зависят от суммы, срока и способа выплаты процентов. Некоторые продукты доступны только новым клиентам — проверьте условия в банке.')}</p>
-    </div>
-
-    <aside class="card calc-card" id="dep-calc">
-      <h3>Доход по лучшему вкладу</h3>
-      <div class="sub" id="calc-sub">${bestDeposit() ? `${esc(bestDeposit().bank)} · ${esc(bestDeposit().name)}` : 'Нет подходящих предложений'}</div>
-      <div class="calc-out" id="calc-result">${calcSummaryHtml()}</div>
-      <p class="muted" style="font-size:10px;line-height:1.35;margin-top:10px">Расчёт по ставке лучшего предложения. Проверьте условия в банке.</p>
-      <p class="calc-note">НДФЛ с процентов: 13% с суммы, превышающей 1 млн ₽ × ключевую ставку ЦБ${keyRate ? ` (${num(keyRate, 2)}%)` : ''}.</p>
-    </aside>
-  </div>`;
-}
-
-function updateDepositView() {
-  const amount = parseNum($('#dep-amount')?.value);
-  const months = parseNum($('#dep-months')?.value);
-  if (amount > 0) S.dep.amount = amount;
-  if (months > 0) S.dep.months = Math.min(60, Math.round(months));
-  S.dep.limit = 40;
-  ensureCalc();
-  const list = $('#dep-list');
-  if (list) list.innerHTML = depositRowsHtml();
-  const count = $('#dep-count');
-  if (count) count.textContent = ruPlural(depositMatches().length, 'вклад', 'вклада', 'вкладов');
-  const out = $('#calc-result');
-  if (out) out.innerHTML = calcSummaryHtml();
-  const sub = $('#calc-sub');
-  const top = bestDeposit();
-  if (sub) sub.textContent = top ? `${top.bank} · ${top.name}` : 'Нет подходящих предложений';
-}
-
-function openDeposit(id) {
-  const d = depositList().find((item) => item.id === id);
-  const dialog = $('#deposit-dialog');
-  const body = $('#deposit-body');
-  if (!d || !dialog || !body) return;
-  const income = depositIncome(d);
-  const details = [
-    ['Банк', d.bank],
-    ['Сумма', depositAmountText(d)],
-    ['Срок', depositTermText(d)],
-    ['Ставка', `${num(d.rate, 2)}% годовых`],
-    [`Доход за ${S.dep.months} мес.`, `≈ ${money(income)} до налога`],
-  ].filter(([, value]) => value);
-  $('#deposit-title').textContent = d.name;
-  $('#deposit-sub').textContent = d.bank || 'Вклад';
-  body.innerHTML = `
-    <div class="deposit-detail-rate"><b>${num(d.rate, 2)}%</b><span>годовых</span></div>
-    <div class="deposit-detail-grid">${details.map(([label, value]) => `<div><span>${esc(label)}</span><b>${esc(value)}</b></div>`).join('')}</div>
-    ${d.note ? `<p class="deposit-note">${esc(d.note)}</p>` : ''}
-    ${d.url ? `<div class="dialog-actions dialog-actions--single"><a class="btn btn--block" href="${esc(d.url)}" ${clickTrack('deposits', d.id, `${d.bank} · ${d.name}`)} target="_blank" rel="noopener">Оформить вклад ${icon('ext')}</a></div>` : ''}
-    <p class="dialog-hint">Ставка и доход зависят от условий банка. Проверьте сумму, срок и способ выплаты процентов перед открытием.</p>`;
-  if (!dialog.open) dialog.showModal();
-}
-
-/* ------------------------------------------------------------------ cards & business */
-const CARD_TYPES = {
-  debit: { title: 'Дебетовые карты', sub: 'Кэшбэк, проценты на остаток и бесплатное обслуживание', label: 'Дебетовая карта' },
-  credit: { title: 'Кредитные карты', sub: 'Льготный период, лимиты и рассрочка', label: 'Кредитная карта' },
-  business: { title: 'Для бизнеса', sub: 'РКО, открытие ИП и ООО, эквайринг', label: 'Для бизнеса' },
-};
-
-function cardList(kind) {
-  return (S.cards?.items || []).filter((item) => item.type === kind);
-}
-
-function isLightTint(hex) {
-  const value = String(hex || '').replace('#', '');
-  if (value.length !== 6) return false;
-  const r = parseInt(value.slice(0, 2), 16);
-  const g = parseInt(value.slice(2, 4), 16);
-  const b = parseInt(value.slice(4, 6), 16);
-  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.68;
-}
-
-function productCard(item, large = false) {
-  return `<div class="prod-card${large ? ' prod-card--lg' : ''}${isLightTint(item.tint) ? ' prod-card--dark' : ''}" style="--tint:${esc(item.tint || '#24314f')}">
-    <span class="prod-card__chip"></span>
-    <span class="prod-card__bank">${esc(item.bank)}</span>
-    <span class="prod-card__name">${esc(item.name)}</span>
-  </div>`;
-}
-
-function productRow(item) {
-  return `<article class="prod-row" data-product="${esc(item.id)}" tabindex="0" role="button" aria-label="${esc(item.bank)} ${esc(item.name)}: ${money(item.payout)} за оформление">
-    ${productCard(item)}
-    <div class="prod-main">
-      <div class="prod-title"><b>${esc(item.bank)}</b><span>${esc(item.name)}</span>${item.pinned ? '<em class="prod-pin">Выбор редакции</em>' : ''}</div>
-      <div class="prod-benefit"><span class="prod-payout">${money(item.payout)}</span> за оформление</div>
-    </div>
-    <span class="prod-chev">${icon('chev')}</span>
-  </article>`;
-}
-
-function termNumber(value) {
-  const text = String(value || '').toLowerCase().replace(/\s+/g, ' ');
-  const match = text.match(/\d+(?:[.,]\d+)?/);
-  if (!match) return null;
-  const number = parseFloat(match[0].replace(',', '.'));
-  if (/млн/.test(text)) return number * 1e6;
-  if (/тыс/.test(text)) return number * 1e3;
-  return number;
-}
-
-function termSortValue(item, label) {
-  const term = (item.terms || []).find((entry) => entry.label === label);
-  return term ? termNumber(term.value) : null;
-}
-
-function sortProducts(items, sort) {
-  if (sort.startsWith('term:')) {
-    const label = sort.slice(5);
-    // меньше — лучше только у обслуживания, остальное «чем больше, тем лучше»
-    const cheaperFirst = label === 'Обслуживание';
-    return [...items].sort((a, b) => {
-      const left = termSortValue(a, label);
-      const right = termSortValue(b, label);
-      if (left === null || right === null) return (left === null) - (right === null);
-      return cheaperFirst ? left - right : right - left;
+function pointsIn(points, period) {
+  if (!points.length) return [];
+  if (typeof period === "object") {
+    return points.filter((p) => {
+      const day = p.t.slice(0, 10);
+      return day >= period.from && day <= period.to;
     });
   }
-  return [...items].sort((a, b) => (b.payout || 0) - (a.payout || 0));
+  const cutoff = Date.parse(points.at(-1).t) - period * 864e5;
+  return points.filter((p) => Date.parse(p.t) >= cutoff);
 }
-
-function sortLabels(items) {
-  const labels = [...new Set(items.flatMap((item) => item.terms.map((term) => term.label)))];
-  return labels.filter((label) => items.filter((item) => termSortValue(item, label) !== null).length >= 2);
+const calendarIcon =
+  '<svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="15" rx="4"/><path d="M7.5 3.5v4m9-4v4m-13 3.5h17"/></svg>';
+function dateField(scope, name, label) {
+  const id = scope + "-" + name;
+  return `<div class="date-field"><span id="${id}-label">${label}</span><button type="button" data-date-field="${name}" aria-haspopup="dialog" aria-expanded="false" aria-controls="${scope}-calendar" aria-labelledby="${id}-label ${id}-value"><span id="${id}-value"></span>${calendarIcon}</button><input hidden type="date" name="${name}" required></div>`;
 }
-
-function cardsPage() {
-  if (!S.cards) return loadingView('cards');
-  const kind = S.cardsTab || 'debit';
-  const all = cardList(kind);
-  const labels = sortLabels(all);
-  const sort = S.cardsSort?.startsWith('term:') && labels.includes(S.cardsSort.slice(5))
-    ? S.cardsSort
-    : 'payout';
-  // закреплённые продукты (выбор редакции) всегда сверху, остальное — по выбранной сортировке
-  const items = sortProducts(all, sort).sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
-  const sortButtons = [
-    ['payout', 'По выплате', ''],
-    ...labels.map((label) => [`term:${label}`, label, label === 'Обслуживание' ? 'Сначала дешевле' : 'Сначала больше']),
-  ];
-  const texts = S.texts?.items?.cards || {};
-  return `${sourceWarning()}
-  <div class="page-head">
-    <div><h1>${esc(texts.title || 'Карты и счета')}</h1><p class="page-sub">${esc(texts.sub || 'Дебетовые и кредитные карты, РКО и счёта для бизнеса')}</p></div>
-    <div class="head-meta"><span class="pill">${items.length} предложений</span></div>
-  </div>
-  <div class="card-filters card-filters--tabs">
-    ${Object.entries(CARD_TYPES).map(([key, value]) => `<button type="button" class="pill ${kind === key ? 'pill--mint' : ''}" data-cards-tab="${key}">${value.title}</button>`).join('')}
-  </div>
-  <div class="card-sort">
-    <span class="card-sort__label">Сортировка</span>
-    ${sortButtons.map(([key, text, hint]) => `<button type="button" class="pill ${sort === key ? 'pill--mint' : ''}" data-cards-sort="${esc(key)}"${hint ? ` title="${hint}"` : ''}>${esc(text)}</button>`).join('')}
-  </div>
-  <div class="prod-list">${items.map(productRow).join('')}</div>
-  <p class="muted" style="font-size:10.5px;margin-top:12px">${esc(texts.note || S.cards.note || 'Условия уточняйте на сайте банка.')}</p>`;
-}
-
-function openProduct(id) {
-  const item = (S.cards?.items || []).find((entry) => entry.id === id);
-  const dialog = $('#product-dialog');
-  const body = $('#product-body');
-  if (!item || !dialog || !body) return;
-  $('#product-title').textContent = `${item.bank} · ${item.name}`;
-  $('#product-sub').textContent = CARD_TYPES[item.type]?.label || 'Банковский продукт';
-  body.innerHTML = `
-    ${productCard(item, true)}
-    <div class="prod-detail-payout">${money(item.payout)} <span>за оформление</span></div>
-    <div class="prod-detail-grid">${item.terms.map((term) => `<div><span>${esc(term.label)}</span><b>${esc(term.value)}</b></div>`).join('')}</div>
-    ${item.url ? `<a class="btn btn--block" href="${esc(item.url)}" ${clickTrack('cards', item.id, `${item.bank} · ${item.name}`)} target="_blank" rel="noopener">Оформить ${icon('ext')}</a>` : ''}
-    <p class="dialog-hint">Условия и ставки меняются. Проверьте тарифы и требования на сайте банка перед оформлением.</p>`;
-  if (!dialog.open) dialog.showModal();
-}
-
-/* ------------------------------------------------------------------ pages: realty */
-const GEO_CACHE_KEY = 'monetka:geo:v1';
-let geoMemory = (() => {
-  try { return JSON.parse(localStorage.getItem(GEO_CACHE_KEY)) || {}; } catch { return {}; }
-})();
-
-async function geocode(query) {
-  const key = String(query || '').toLowerCase().trim();
-  if (!key) return null;
-  if (geoMemory[key]) return geoMemory[key];
-  try {
-    const data = await fetchJson(`/api/geocode?q=${encodeURIComponent(query)}`, 12000);
-    if (!data || typeof data.lat !== 'number') return null;
-    const value = { lat: data.lat, lon: data.lon };
-    geoMemory[key] = value;
-    try { localStorage.setItem(GEO_CACHE_KEY, JSON.stringify(geoMemory)); } catch {}
-    return value;
-  } catch { return null; }
-}
-
-function distanceKm(a, b) {
-  if (!a || !b) return null;
-  const rad = (v) => (v * Math.PI) / 180;
-  const dLat = rad(b.lat - a.lat);
-  const dLon = rad(b.lon - a.lon);
-  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLon / 2) ** 2;
-  return 6371 * 2 * Math.asin(Math.sqrt(h));
-}
-
-function realtyFloor(title) {
-  const match = String(title || '').match(/(\d+)\s*\/\s*(\d+)\s*эт/);
-  return match ? `${match[1]}/${match[2]}` : '';
-}
-
-const SELLER_LABELS = { owner: 'Собственник', agency: 'Агентство', unknown: 'Не определено' };
-const sellerLabel = (type) => SELLER_LABELS[type] || SELLER_LABELS.unknown;
-
-function sellerBadge(item) {
-  const type = item?.sellerType || 'unknown';
-  const name = type === 'agency' && item?.sellerName ? ` title="${esc(item.sellerName)}"` : '';
-  return `<span class="re-seller re-seller--${type}"${name}>${sellerLabel(type)}</span>`;
-}
-
-const REALTY_PRICE_KEY = 'monetka:realty:prices:v2';
-let priceStoreCache = null;
-
-function readPriceStore() {
-  if (priceStoreCache) return priceStoreCache;
-  try { priceStoreCache = JSON.parse(localStorage.getItem(REALTY_PRICE_KEY)) || {}; } catch { priceStoreCache = {}; }
-  return priceStoreCache;
-}
-
-function writePriceStore(store) {
-  priceStoreCache = store;
-  try { localStorage.setItem(REALTY_PRICE_KEY, JSON.stringify(store)); } catch { /* переполнение — не роняем страницу */ }
-}
-
-function trackAllRealtyPrices() {
-  const items = realtyList();
-  if (!items.length) return;
-  const store = readPriceStore();
-  const today = new Date().toISOString().slice(0, 10);
-  let changed = false;
-  items.forEach((item) => {
-    if (!item?.id || !Number.isFinite(Number(item.price))) return;
-    const price = Number(item.price);
-    const entry = store[item.id];
-    if (!entry) {
-      store[item.id] = { f: price, p: price, t: today, h: [[today, price]] };
-      changed = true;
+function setupCalendar(form) {
+  const panel = form.querySelector(".date-menu");
+  const triggers = [...form.querySelectorAll("[data-date-field]")];
+  const iso = (date) => date.toISOString().slice(0, 10);
+  const utc = (key) => new Date(key + "T12:00:00Z");
+  const monthLabel = new Intl.DateTimeFormat("ru-RU", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+  let field, cursor, motion;
+  function reset() {
+    for (const trigger of triggers) {
+      trigger.setAttribute("aria-expanded", "false");
+      const value = form.elements[trigger.dataset.dateField].value;
+      trigger.firstElementChild.textContent = value
+        ? decimalDate(value) + " " + value.slice(0, 4)
+        : "Выбрать дату";
+    }
+  }
+  const buttonFor = (input) =>
+    form.querySelector(`[data-date-field="${input.name}"]`);
+  function clamp(key) {
+    return key < field.min ? field.min : key > field.max ? field.max : key;
+  }
+  function shiftedMonth(offset) {
+    const date = utc(cursor),
+      day = date.getUTCDate();
+    date.setUTCDate(1);
+    date.setUTCMonth(date.getUTCMonth() + offset);
+    const end = new Date(date);
+    end.setUTCMonth(end.getUTCMonth() + 1, 0);
+    date.setUTCDate(Math.min(day, end.getUTCDate()));
+    return clamp(iso(date));
+  }
+  function paint() {
+    const date = utc(cursor),
+      month = cursor.slice(0, 7),
+      first = utc(month + "-01"),
+      end = new Date(first);
+    end.setUTCMonth(end.getUTCMonth() + 1, 0);
+    const blanks = (first.getUTCDay() + 6) % 7;
+    const current = form.elements[field.name === "from" ? "to" : "from"].value;
+    const heading = monthLabel
+      .formatToParts(date)
+      .filter((p) => p.type === "month" || p.type === "year")
+      .map((p) => p.value)
+      .join(" ");
+    if (!panel.querySelector(".date-month")) {
+      const step = (offset, label) =>
+        `<button data-action="text" type="button" data-month="${offset}" aria-label="${label}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${offset < 0 ? "m14.5 5-7 7 7 7" : "m9.5 5 7 7-7 7"}"/></svg></button>`;
+      panel.innerHTML = `<div class="date-month"><strong aria-live="polite"></strong><div>${step(-1, "Предыдущий месяц")}${step(1, "Следующий месяц")}<button data-action="text" type="button" data-calendar-dismiss aria-label="Закрыть календарь"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"/></svg></button></div></div><div class="date-week" aria-hidden="true">${["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"].map((day) => "<span>" + day + "</span>").join("")}</div><div class="date-pages"><div class="date-days" role="group"></div></div>`;
+    }
+    for (const button of panel.querySelectorAll("[data-month]"))
+      button.disabled = shiftedMonth(Number(button.dataset.month)).startsWith(
+        month,
+      );
+    const title = panel.querySelector(".date-month strong");
+    const grid = panel.querySelector(".date-days[role=group]");
+    const previous = grid.dataset.calendarMonth;
+    const turn = previous && month !== previous && panel.open && !reduced();
+    let outgoing;
+    if (turn) {
+      panel.querySelector(".date-page-old")?.remove();
+      const oldStyle = getComputedStyle(grid);
+      outgoing = grid.cloneNode(true);
+      outgoing.style.transform = oldStyle.transform;
+      outgoing.style.opacity = oldStyle.opacity;
+      outgoing.classList.add("date-page-old");
+      outgoing.removeAttribute("role");
+      outgoing.inert = true;
+      outgoing.setAttribute("aria-hidden", "true");
+      for (const day of outgoing.querySelectorAll("[data-day]"))
+        day.removeAttribute("data-day");
+      grid.before(outgoing);
+    }
+    let days = '<span aria-hidden="true"></span>'.repeat(blanks);
+    for (let n = 1; n <= end.getUTCDate(); n++) {
+      const key = month + "-" + String(n).padStart(2, "0");
+      const inRange =
+        key >= form.elements.from.value && key <= form.elements.to.value;
+      days += `<button type="button" data-day="${key}" class="${inRange ? "within " : ""}${key === current ? "other-end" : ""}" aria-label="${decimalDate(key, true)}" aria-pressed="${key === field.value}" tabindex="${key === cursor ? 0 : -1}" ${key < field.min || key > field.max ? "disabled" : ""}>${n}</button>`;
+    }
+    grid.innerHTML = days;
+    grid.dataset.calendarMonth = month;
+    grid.setAttribute("aria-label", heading);
+    if (title.textContent !== heading) title.textContent = heading;
+    if (turn) {
+      for (const el of [grid, title])
+        el.getAnimations().forEach((a) => a.cancel());
+      const shift = month > previous ? 20 : -20;
+      const enter = [
+        { opacity: 0, transform: `translateX(${shift}px)` },
+        { opacity: 1, transform: "none" },
+      ];
+      const timing = { duration: 245, easing: "cubic-bezier(.2,.75,.25,1)" };
+      grid.animate(enter, timing);
+      title.animate(
+        [{ opacity: 0.25, transform: `translateX(${shift / 3}px)` }, enter[1]],
+        timing,
+      );
+      const leave = outgoing.animate(
+        [
+          {
+            transform: outgoing.style.transform,
+            opacity: outgoing.style.opacity,
+          },
+          { opacity: 0, transform: `translateX(${-shift}px)` },
+        ],
+        { duration: 145, easing: "ease-out", fill: "both" },
+      );
+      leave.onfinish = () => outgoing.remove();
+    }
+  }
+  function focusDay() {
+    panel
+      .querySelector(`[data-day="${cursor}"]`)
+      ?.focus({ preventScroll: true });
+  }
+  function position() {
+    if (!field || !panel.open) return;
+    const r = buttonFor(field).getBoundingClientRect(),
+      gap = 8,
+      edge = 12;
+    const height = panel.offsetHeight,
+      width = panel.offsetWidth,
+      vw = document.documentElement.clientWidth,
+      vh = window.innerHeight;
+    const below = vh - r.bottom - gap - edge,
+      above = r.top - gap - edge;
+    const upward = below < height && above > below;
+    const left = Math.max(edge, Math.min(r.left, vw - width - edge));
+    const top = Math.max(
+      edge,
+      Math.min(
+        upward ? r.top - gap - height : r.bottom + gap,
+        vh - height - edge,
+      ),
+    );
+    panel.style.left = left + "px";
+    panel.style.top = top + "px";
+    panel.style.transformOrigin =
+      Math.max(12, Math.min(width - 12, r.left + r.width / 2 - left)) +
+      "px " +
+      (upward ? "100%" : "0%");
+    panel.style.setProperty("--menu-lift", upward ? "10px" : "-10px");
+  }
+  function close(restore = false) {
+    if (!panel.open || panel.classList.contains("closing")) return;
+    const previous = field;
+    panel.classList.add("closing");
+    function finish() {
+      if (panel.open) panel.close();
+      panel.classList.remove("closing");
+      reset();
+      field = null;
+      if (restore && previous && buttonFor(previous)?.isConnected)
+        buttonFor(previous).focus({ preventScroll: true });
+    }
+    if (reduced()) {
+      finish();
       return;
     }
-    if (!Array.isArray(entry.h)) entry.h = [];
-    if (entry.f == null) { entry.f = price; changed = true; }
-    if (entry.p !== price) {
-      entry.p = price;
-      entry.h.push([today, price]);
-      entry.h = entry.h.slice(-20);
-      changed = true;
-    }
-    entry.t = today;
-  });
-  if (changed) writePriceStore(store);
-}
-
-function realtyTrackedPrice(id) {
-  return readPriceStore()[id];
-}
-
-function realtyPriceChange(item) {
-  const entry = realtyTrackedPrice(item.id);
-  const first = entry?.h?.[0]?.[1];
-  const last = entry?.h?.[entry.h.length - 1]?.[1];
-  const local = first && last && first !== last ? (last / first - 1) * 100 : null;
-  const server = item.pricePrev && item.price ? (item.price / item.pricePrev - 1) * 100 : null;
-  return server ?? local;
-}
-
-function realtyChangeBadge(item) {
-  const change = realtyPriceChange(item);
-  if (change == null || Math.abs(change) < 0.05) return '';
-  return `<span class="re-change ${change > 0 ? 'up' : 'down'}">${pct(change)}</span>`;
-}
-
-function realtyPriceHtml(item) {
-  const entry = realtyTrackedPrice(item.id);
-  const prices = (entry?.h || []).map((point) => point[1]);
-  if (item.pricePrev) prices.unshift(item.pricePrev);
-  if (item.price) prices.push(item.price);
-  const unique = prices.filter((price, index) => price && prices.indexOf(price) === index);
-  if (!unique.length) return '';
-  const first = unique[0];
-  const last = unique[unique.length - 1];
-  const diff = last - first;
-  const changePct = first ? (diff / first) * 100 : 0;
-  const change = diff === 0
-    ? '<span class="muted">Цена не изменялась</span>'
-    : `<span class="${diff > 0 ? 'up' : 'down'}">${diff > 0 ? '+' : ''}${money(diff)} · ${pct(changePct)}</span>`;
-  const spark = unique.length > 1
-    ? sparkline(unique, diff >= 0 ? '#0fa97d' : '#e8564b', 300, 46)
-    : '';
-  return `<div class="price-history">
-    <div class="price-history-head"><span>Динамика цены</span></div>
-    <div class="price-history-value">${money(last)} ${change}</div>
-    ${spark}
-  </div>`;
-}
-
-function hasStreetAddress(address, city) {
-  const value = String(address || '').replace(String(city || ''), '').trim();
-  return /\d|ул\.|улица|пр-т|просп|переулок|шоссе|бульвар|наб\.|площад|проезд/i.test(value);
-}
-
-function geoBlockHtml(item, point) {
-  if (!point) {
-    return `<div class="geo-empty">Не удалось определить адрес на карте. <a href="${esc(item.url || '#')}" target="_blank" rel="noopener">Открыть источник ${icon('ext')}</a></div>`;
+    const live = getComputedStyle(panel);
+    const start = { opacity: live.opacity, transform: live.transform };
+    motion?.cancel();
+    motion = panel.animate(
+      [
+        start,
+        { opacity: 0, transform: "translateY(var(--menu-lift)) scale(.94)" },
+      ],
+      { duration: 180, easing: "cubic-bezier(.35,0,.65,1)", fill: "both" },
+    );
+    motion.onfinish = () => {
+      motion.cancel();
+      motion = null;
+      finish();
+    };
   }
-  const padLat = 0.006;
-  const padLon = 0.01;
-  const bbox = [point.lon - padLon, point.lat - padLat, point.lon + padLon, point.lat + padLat].join('%2C');
-  const src = `https://www.openstreetmap.org/export/embed.html?bbox=${bbox}&layer=mapnik&marker=${point.lat}%2C${point.lon}`;
-  return `<div class="geo-map-wrap">
-    <iframe class="geo-map" src="${src}" title="Карта: ${esc(item.address || item.city || 'объявление')}" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
-    <button class="geo-expand" type="button" data-map-open data-map-src="${esc(src)}" data-map-title="${esc(item.address || item.city || '')}">${icon('expand')} На всю карту</button>
-  </div>`;
-}
-
-function geoInfoHtml(item, point, center, exact) {
-  if (!point) return '<div class="geo-info-empty">Маршрут недоступен: адрес не определён.</div>';
-  const km = exact && center ? distanceKm(point, center) : null;
-  const minutes = km == null ? null : Math.max(5, Math.round((8 + (km / 18) * 60) / 5) * 5);
-  const route = km == null ? '' : `https://yandex.ru/maps/?rtext=${point.lat}%2C${point.lon}~${center.lat}%2C${center.lon}&rtt=mt`;
-  return `
-    <div class="geo-bar">
-      <div><span>До центра</span><b>${minutes == null ? '—' : `≈ ${minutes} мин`}</b></div>
-      <div><span>По прямой</span><b>${km == null ? '—' : `${num(km, 1)} км`}</b></div>
-      ${route ? `<a href="${route}" target="_blank" rel="noopener">Маршрут ${icon('ext')}</a>` : ''}
-    </div>
-    <p class="geo-note">${exact ? 'Время в пути — оценка для общественного транспорта, без пробок.' : 'В объявлении нет точного адреса — показан центр города.'}</p>`;
-}
-
-async function hydrateRealtyGeo(item) {
-  const box = $('#realty-geo');
-  const info = $('#realty-geo-info');
-  if (!box) return;
-  const city = item.city || '';
-  const address = item.address || '';
-  const exact = hasStreetAddress(address, city);
-  const propertyQuery = exact
-    ? (city && !address.includes(city) ? `${address}, ${city}, Россия` : `${address}, Россия`)
-    : `${city || address}, Россия`;
-  const [point, center] = await Promise.all([
-    geocode(propertyQuery),
-    geocode(`${city || address}, Россия`),
-  ]);
-  if (realtyGeoId !== item.id || !box.isConnected) return;
-  box.innerHTML = geoBlockHtml(item, point);
-  if (info) info.innerHTML = geoInfoHtml(item, point, center, exact);
-}
-
-function realtyCardHtml(r, tokens = []) {
-  const hl = (value) => highlightText(value, tokens);
-  return `<article class="re-card" data-realty="${esc(r.id)}" tabindex="0" role="button" aria-label="Подробнее: ${esc(r.title)}">
-    <div class="re-img${r.img ? '' : ' is-empty'}">${r.img ? `<img src="${esc(realtyHiRes(r.img))}" alt="${esc(r.title || r.address || 'Квартира')}" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : `<span class="re-img-empty">${icon('building')}<small>Нет фото</small></span>`}<span class="re-city">${hl(r.city === 'Санкт-Петербург' ? 'СПб' : (r.city || 'Россия'))}</span></div>
-    <div class="re-body">
-      <div class="re-top"><b>${r.rooms === 'Студия' ? 'Студия' : esc(r.rooms) + '-комн.'}${r.area ? ` · ${num(r.area, 1)} м²` : ''}${realtyFloor(r.title) ? ` · ${realtyFloor(r.title)} эт.` : ''}</b><span class="re-price">${money(r.price)}${realtyChangeBadge(r)}</span></div>
-      <div class="re-addr">${hl(r.address || r.district)}</div>
-      <div class="re-meta">${[r.metro, r.district, r.sub].filter(Boolean).map(hl).join(' · ') || hl(r.city || 'Россия')}${r.priceM2 ? ` · ${money(r.priceM2)}/м²` : ''}</div>
-      <div class="re-foot">${sellerBadge(r)}<span class="offer-src">${esc(r.source)}</span>${ext(r.url, 'Открыть объявление')}<span class="re-chev">${icon('chev')}</span></div>
-    </div>
-  </article>`;
-}
-
-function realtyFiltered() {
-  let items = realtyList();
-  if (S.re.q) {
-    const q = S.re.q.toLowerCase();
-    items = items.filter((r) => (r.title + ' ' + r.address + ' ' + r.district + ' ' + r.metro + ' ' + r.city).toLowerCase().includes(q));
-  }
-  if (S.re.source !== 'all') items = items.filter((r) => r.source === S.re.source);
-  if (S.re.city !== 'all') items = items.filter((r) => r.city === S.re.city);
-  if (S.re.rooms === '4') items = items.filter((r) => Number(r.rooms) >= 4);
-  else if (S.re.rooms !== 'all') items = items.filter((r) => String(r.rooms) === S.re.rooms);
-  const sort = S.re.sort;
-  return [...items].sort((a, b) => sort === 'priceDesc' ? b.price - a.price
-    : sort === 'area' ? (b.area || 0) - (a.area || 0)
-    : sort === 'm2' ? (a.priceM2 || 0) - (b.priceM2 || 0)
-    : a.price - b.price);
-}
-
-function realtyRowsHtml() {
-  const items = realtyFiltered();
-  if (!items.length) return `<div class="empty-state" style="padding:40px 12px">Ничего не найдено. Измените фильтры.</div>`;
-  const shown = items.slice(0, S.re.limit);
-  const html = `<div class="re-grid">${shown.map((r) => realtyCardHtml(r)).join('')}</div>`;
-  const more = items.length - shown.length;
-  return html + (more > 0 ? `<button class="btn btn--ghost offers-more" data-action="re-more">Показать ещё ${Math.min(more, S.re.limit)} из ${more}</button>` : '');
-}
-
-let realtyLeaflet = null;
-let realtyMapLayer = null;
-
-const CITY_COORDS = {
-  'Москва': [55.7558, 37.6173],
-  'Санкт-Петербург': [59.9343, 30.3351],
-  'Новосибирск': [55.0084, 82.9357],
-  'Екатеринбург': [56.8389, 60.6057],
-  'Казань': [55.7963, 49.1088],
-  'Краснодар': [45.0355, 38.9753],
-  'Ростов-на-Дону': [47.2357, 39.7015],
-  'Нижний Новгород': [56.3269, 44.0059],
-  'Самара': [53.1959, 50.1002],
-  'Уфа': [54.7388, 55.9721],
-  'Челябинск': [55.1644, 61.4368],
-  'Омск': [54.9885, 73.3242],
-  'Волгоград': [48.7080, 44.5133],
-  'Воронеж': [51.6720, 39.1843],
-  'Пермь': [58.0105, 56.2502],
-  'Красноярск': [56.0153, 92.8932],
-  'Тюмень': [57.1522, 65.5272],
-  'Сочи': [43.5855, 39.7231],
-  'Саратов': [51.5336, 46.0343],
-  'Тольятти': [53.5303, 49.3461],
-};
-
-function cityCenter(city) {
-  const point = CITY_COORDS[city] || CITY_COORDS['Москва'];
-  return { lat: point[0], lon: point[1] };
-}
-
-const CITY_SPREAD = { 'Москва': 0.2, 'Санкт-Петербург': 0.13 };
-
-function citySpread(city) {
-  return CITY_SPREAD[city] || 0.05;
-}
-
-function mapJitter(id, city) {
-  let hash = 0;
-  for (const char of String(id)) hash = (hash * 31 + char.charCodeAt(0)) % 1000000;
-  const spread = citySpread(city);
-  const dy = (((hash % 1000) / 1000) - 0.5) * 2 * spread;
-  const dx = (((Math.floor(hash / 1000) % 1000) / 1000) - 0.5) * 2 * spread;
-  return [dy, dx];
-}
-
-function spreadSample(list, limit) {
-  if (list.length <= limit) return [...list];
-  const step = list.length / limit;
-  return Array.from({ length: limit }, (_, index) => list[Math.floor(index * step)]);
-}
-
-async function openRealtyMap() {
-  const dialog = $('#realty-map-dialog');
-  const box = $('#realty-map');
-  const sub = $('#realty-map-sub');
-  if (!dialog || !box || !sub) return;
-  if (!window.L) {
-    toast('Карта недоступна: не загрузилась библиотека');
-    return;
-  }
-  if (!dialog.open) dialog.showModal();
-  if (!realtyLeaflet) {
-    realtyLeaflet = window.L.map(box, {
-      center: [55.751, 37.618],
-      zoom: 10,
-      maxZoom: 19,
-      preferCanvas: true,
-      attributionControl: true,
-    });
-    realtyLeaflet.attributionControl.setPrefix('');
-    window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
-      attribution: '© OpenStreetMap',
-    }).addTo(realtyLeaflet);
-    realtyMapLayer = window.L.layerGroup().addTo(realtyLeaflet);
-  }
-  realtyLeaflet.invalidateSize();
-  realtyMapLayer.clearLayers();
-
-  const pool = realtyFiltered();
-  let items;
-  if (S.re.city !== 'all') {
-    items = spreadSample(pool, 250);
-  } else {
-    // без выбранного города берём по несколько квартир от каждого города,
-    // иначе на карту попадают только самые дешёвые объявления по стране
-    const groups = new Map();
-    pool.forEach((item) => {
-      const key = item.city || 'Другое';
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(item);
-    });
-    const totalCount = pool.length || 1;
-    items = [];
-    for (const list of groups.values()) {
-      const quota = Math.max(5, Math.min(24, Math.round(220 * list.length / totalCount)));
-      items.push(...spreadSample(list, quota));
-    }
-    items = items.slice(0, 240);
-  }
-  if (!items.length) {
-    sub.textContent = 'Нет объявлений под текущие фильтры';
-    return;
-  }
-  const bounds = [];
-  const markers = new Map();
-  for (const item of items) {
-    const base = cityCenter(item.city);
-    const [dy, dx] = mapJitter(item.id, item.city);
-    const lat = base.lat + dy;
-    const lon = base.lon + dx;
-    bounds.push([lat, lon]);
-    const marker = window.L.marker([lat, lon], {
-      icon: window.L.divIcon({
-        className: 'flat-pin-wrap',
-        html: `<span class="flat-pin">${money(item.price)}</span>`,
-        iconSize: [0, 0],
-      }),
-      title: `${item.title || 'Квартира'} · ${money(item.price)}`,
-    });
-    marker.on('click', () => {
-      dialog.close();
-      openRealty(item.id);
-    });
-    marker.addTo(realtyMapLayer);
-    markers.set(item.id, marker);
-  }
-  realtyLeaflet.fitBounds(bounds, { padding: [30, 30], maxZoom: 13 });
-  sub.textContent = `${items.length} квартир на карте · нажмите на цену`;
-
-  // точные адреса уточняем в фоне: метки уже на карте, позиции плавно обновятся
-  const queue = items.filter((item) => hasStreetAddress(item.address || '', item.city || ''));
-  let done = 0;
-  const worker = async () => {
-    while (queue.length) {
-      const item = queue.shift();
-      const query = [item.address, item.city, 'Россия']
-        .filter((value, index, list) => value && list.indexOf(value) === index).join(', ');
-      let point = null;
-      try { point = await geocode(query); } catch { point = null; }
-      if (point) {
-        const marker = markers.get(item.id);
-        if (marker) marker.setLatLng([point.lat, point.lon]);
+  panel.oncancel = (e) => {
+    e.preventDefault();
+    close(true);
+  };
+  panel.onclose = () => window.removeEventListener("resize", position);
+  for (const trigger of triggers) {
+    trigger.onclick = () => {
+      const input = form.elements[trigger.dataset.dateField];
+      if (panel.open && input === field) {
+        close(true);
+        return;
       }
-      done += 1;
-      if (done % 10 === 0) sub.textContent = `${items.length} квартир · уточнено адресов: ${done}`;
+      reset();
+      field = input;
+      cursor = clamp(input.value || input.max);
+      trigger.setAttribute("aria-expanded", "true");
+      paint();
+      panel.classList.remove("closing");
+      panel.showModal();
+      position();
+      window.addEventListener("resize", position);
+      if (!reduced()) {
+        motion = panel.animate(
+          [
+            {
+              opacity: 0,
+              transform: "translateY(var(--menu-lift)) scale(.92)",
+            },
+            { opacity: 1, transform: "translateY(0) scale(1)" },
+          ],
+          { duration: 300, easing: "cubic-bezier(.16,.84,.25,1)" },
+        );
+      }
+      focusDay();
+    };
+  }
+  panel.onclick = (e) => {
+    if (panel.classList.contains("closing")) return;
+    if (e.target === panel) {
+      const r = panel.getBoundingClientRect();
+      if (
+        e.clientX < r.left ||
+        e.clientX > r.right ||
+        e.clientY < r.top ||
+        e.clientY > r.bottom
+      )
+        close(true);
+      return;
+    }
+    const button = e.target.closest("button");
+    if (!button || button.disabled) return;
+    if (button.hasAttribute("data-calendar-dismiss")) {
+      close(true);
+      return;
+    }
+    if (button.dataset.month) {
+      cursor = shiftedMonth(Number(button.dataset.month));
+      paint();
+      position();
+      const next = panel.querySelector(
+        `[data-month="${button.dataset.month}"]`,
+      );
+      if (!next.disabled) next.focus({ preventScroll: true });
+      else focusDay();
+    } else if (button.dataset.day) {
+      field.value = button.dataset.day;
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      close(true);
     }
   };
-  await Promise.all([worker(), worker(), worker(), worker()]);
-  sub.textContent = `${items.length} квартир на карте · нажмите на цену`;
+  panel.onkeydown = (e) => {
+    if (!e.target.matches("[data-day]")) return;
+    const delta = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[
+      e.key
+    ];
+    const date = utc(cursor);
+    if (delta) date.setUTCDate(date.getUTCDate() + delta);
+    else if (e.key === "Home" || e.key === "End")
+      date.setUTCDate(
+        date.getUTCDate() +
+          (e.key === "Home" ? 0 : 6) -
+          ((date.getUTCDay() + 6) % 7),
+      );
+    else if (e.key === "PageUp" || e.key === "PageDown") {
+      cursor = shiftedMonth(
+        (e.key === "PageUp" ? -1 : 1) * (e.shiftKey ? 12 : 1),
+      );
+    } else return;
+    if (!e.key.startsWith("Page")) cursor = clamp(iso(date));
+    e.preventDefault();
+    paint();
+    position();
+    focusDay();
+  };
+  reset();
+  return { close, reset, buttonFor, panel };
 }
-
-function realtyCities() {
-  const counts = new Map();
-  realtyList().forEach((r) => { if (r.city) counts.set(r.city, (counts.get(r.city) || 0) + 1); });
-  const pinned = ['Москва', 'Санкт-Петербург'];
-  const rest = [...counts.keys()].filter((city) => !pinned.includes(city)).sort((a, b) => a.localeCompare(b, 'ru'));
-  return [
-    ...pinned.filter((city) => counts.has(city)).map((city) => ({ city, count: counts.get(city), pinned: true })),
-    ...rest.map((city) => ({ city, count: counts.get(city), pinned: false })),
-  ];
-}
-
-function cityPickerHtml() {
-  const cities = realtyCities();
-  const option = (city, count, pinned) => `<button type="button" class="city-option${S.re.city === city ? ' is-active' : ''}${pinned ? ' is-pinned' : ''}" data-city-option="${esc(city)}" role="option" aria-selected="${S.re.city === city ? 'true' : 'false'}"><span>${esc(city)}</span><small>${num(count, 0)}</small></button>`;
-  return `<div class="city-select" id="re-city-select">
-    <button type="button" class="city-select-btn" id="re-city-btn" aria-haspopup="listbox" aria-expanded="false"><span class="city-select-label">${S.re.city === 'all' ? 'Все города' : esc(S.re.city)}</span>${icon('chev')}</button>
-    <div class="city-pop" id="re-city-pop" hidden>
-      <input type="search" id="re-city-q" placeholder="Найти город…" autocomplete="off">
-      <div class="city-list" id="re-city-list" role="listbox">
-        <button type="button" class="city-option${S.re.city === 'all' ? ' is-active' : ''}" data-city-option="all" role="option" aria-selected="${S.re.city === 'all' ? 'true' : 'false'}"><span>Все города</span><small>${num(realtyList().length, 0)}</small></button>
-        ${cities.map((c) => option(c.city, c.count, c.pinned)).join('')}
-      </div>
-    </div>
-  </div>`;
-}
-
-function closeCityPicker() {
-  const pop = $('#re-city-pop');
-  if (pop) pop.hidden = true;
-  $('#re-city-btn')?.setAttribute('aria-expanded', 'false');
-}
-
-function openCityPicker(btn) {
-  const pop = $('#re-city-pop');
-  if (!pop) return;
-  pop.hidden = false;
-  const rect = btn.getBoundingClientRect();
-  const width = Math.min(310, window.innerWidth - 36);
-  const height = pop.offsetHeight || 320;
-  const left = Math.max(18, Math.min(rect.left, window.innerWidth - width - 18));
-  let top = rect.bottom + 6;
-  if (top + height > window.innerHeight - 12 && rect.top > height + 12) {
-    top = rect.top - height - 6;
+function chartControls(host, h, period, scope, history, points) {
+  let foot = host.querySelector(".chart-foot");
+  if (!foot) {
+    foot = document.createElement("div");
+    foot.className = "chart-foot";
+    foot.innerHTML = `<div class="range" role="group" aria-label="Период графика">${[
+      [7, "Неделя"],
+      [30, "Месяц"],
+      [92, "3 месяца"],
+    ]
+      .map(
+        ([days, label]) =>
+          `<button data-range="${days}" data-scope="${scope}">${label}</button>`,
+      )
+      .join("")}</div>
+      <button data-action="text" type="button" class="dates-toggle" aria-expanded="false" aria-controls="${scope}-dates"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3.5" y="5.5" width="17" height="15" rx="4"/><path d="M7.5 3.5v4m9-4v4m-13 3.5h17"/></svg>Свой период</button>
+      <div class="dates-reveal" id="${scope}-dates" inert><div class="dates-clip"><form class="dates-editor" novalidate>${dateField(scope, "from", "С даты")}${dateField(scope, "to", "По дату")}<button data-action="primary" type="submit">Применить</button><dialog class="date-menu" id="${scope}-calendar" aria-label="Календарь"></dialog><p class="dates-error" role="alert" hidden></p></form></div></div>`;
+    host.append(foot);
   }
-  pop.style.width = `${Math.round(width)}px`;
-  pop.style.left = `${Math.round(left)}px`;
-  pop.style.top = `${Math.round(top)}px`;
-  btn.setAttribute('aria-expanded', 'true');
-  const q = $('#re-city-q');
-  if (q) { q.value = ''; filterCityOptions(''); q.focus(); }
+  const form = foot.querySelector("form"),
+    toggle = foot.querySelector(".dates-toggle"),
+    error = form.querySelector(".dates-error");
+  const { from, to } = form.elements;
+  const calendar = setupCalendar(form);
+  const custom = typeof period === "object";
+  foot
+    .querySelectorAll("[data-range]")
+    .forEach((b) =>
+      b.setAttribute(
+        "aria-pressed",
+        String(Number(b.dataset.range) === period),
+      ),
+    );
+  toggle.setAttribute("aria-pressed", String(custom));
+  toggle.dataset.action = custom ? "secondary" : "text";
+  toggle.disabled = history.length < 2;
+  const reveal = foot.querySelector(".dates-reveal");
+  function expand(open) {
+    toggle.setAttribute("aria-expanded", String(open));
+    reveal.inert = !open;
+  }
+  expand(false);
+  toggle.onclick = () => {
+    const open = reveal.inert;
+    expand(open);
+    if (!open) return;
+    const first = history[0].t.slice(0, 10),
+      last = history.at(-1).t.slice(0, 10);
+    for (const input of [from, to]) {
+      input.min = first;
+      input.max = last;
+      input.removeAttribute("aria-invalid");
+    }
+    from.value = custom ? period.from : points[0]?.t.slice(0, 10) || first;
+    to.value = custom ? period.to : points.at(-1)?.t.slice(0, 10) || last;
+    error.hidden = true;
+    calendar.reset();
+    calendar.buttonFor(from).focus({ preventScroll: true });
+  };
+  form.oninput = () => {
+    error.hidden = true;
+    for (const b of form.querySelectorAll("[data-date-field]"))
+      b.removeAttribute("aria-invalid");
+    from.removeAttribute("aria-invalid");
+    to.removeAttribute("aria-invalid");
+  };
+  form.onkeydown = (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      if (calendar.panel.open) {
+        calendar.close(true);
+        return;
+      }
+      expand(false);
+      toggle.focus({ preventScroll: true });
+    }
+  };
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const interval = { from: from.value, to: to.value };
+    let issue = "",
+      input = from;
+    if (!from.value || !to.value) {
+      issue = "Укажите обе даты";
+      input = from.value ? to : from;
+    } else if (!from.validity.valid || !to.validity.valid) {
+      issue = `Доступна история с ${decimalDate(from.min, true)} по ${decimalDate(from.max, true)}`;
+      input = from.validity.valid ? to : from;
+    } else if (interval.from > interval.to) {
+      issue = "Конечная дата должна быть позже начальной";
+      input = to;
+    } else if (pointsIn(history, interval).length < 2) {
+      issue = "В этом интервале меньше двух наблюдений — расширьте период";
+      input = to;
+    }
+    if (issue) {
+      error.textContent = issue;
+      error.hidden = false;
+      input.setAttribute("aria-invalid", "true");
+      calendar.buttonFor(input).setAttribute("aria-invalid", "true");
+      calendar.buttonFor(input).focus({ preventScroll: true });
+      return;
+    }
+    if (scope === "detail") state.detailPeriod = interval;
+    else saveDashboardPeriod(scope, interval);
+    drawChart(host, h, interval, scope);
+    toggle.focus({ preventScroll: true });
+  };
+  while (host.firstChild !== foot) host.firstChild.remove();
+  return foot;
 }
-
-function setRealtyCity(city) {
-  S.re.city = city;
-  S.re.limit = 24;
-  const label = $('#re-city-btn .city-select-label');
-  if (label) label.textContent = city === 'all' ? 'Все города' : city;
-  $$('#re-city-list .city-option').forEach((btn) => {
-    const active = btn.dataset.cityOption === city;
-    btn.classList.toggle('is-active', active);
-    btn.setAttribute('aria-selected', active ? 'true' : 'false');
+function drawChart(host, h, days, scope) {
+  if (!host) return;
+  const detail = scope === "detail";
+  if (detail) setDetailPrice();
+  const inline=host.closest(".overview-item")?.querySelector(".overview-price");
+  const readings=inline || host;
+  const history = h?.points || [];
+  const pts = pointsIn(history, days);
+  const foot = chartControls(host, h, days, scope, history, pts);
+  if (pts.length < 2) {
+    if(inline){inline.querySelector(".readout").textContent="—";inline.querySelector(".chart-caption").textContent=""}
+    foot.insertAdjacentHTML(
+      "beforebegin",
+      '<p class="empty">За этот период недостаточно наблюдений</p>',
+    );
+    syncSegments();
+    return;
+  }
+  const prices = pts.map((p) => Number(p.c)),
+    lo = Math.min(...prices),
+    hi = Math.max(...prices);
+  const digits = h.unit === "USD" && hi > 1000 ? 0 : hi < 1 ? 4 : 2,
+    span = hi - lo || Math.max(1, hi * 0.015);
+  const bottom = lo - span * 0.13,
+    top = hi + span * 0.13;
+  const start = Date.parse(pts[0].t),
+    duration = Date.parse(pts.at(-1).t) - start || 1;
+  const xy = pts.map((p) => [
+    ((Date.parse(p.t) - start) / duration) * 1000,
+    ((top - p.c) / (top - bottom)) * 100,
+  ]);
+  const line = xy.map(([x,y],i)=>{
+    if(i && h.kind==="rate")return `H${x.toFixed(1)} V${y.toFixed(2)}`;
+    return `${i?"L":"M"}${x.toFixed(1)} ${y.toFixed(2)}`;
+  }).join(" ");
+  const suffix = unitSymbol[h.unit] || (h.unit === "RUB/g" ? "₽/г" : h.unit === "RUB/oz" ? "₽/унц." : "₽");
+  host.dataset.series = h.symbol || "";
+  const fmtPrice = (p) => `${fmt(p, digits, digits)} ${suffix}`;
+  const pctChange = (prices.at(-1) / prices[0] - 1) * 100;
+  if(inline){
+    inline.querySelector(".readout").textContent=fmtPrice(prices.at(-1));
+    inline.querySelector(".chart-caption").innerHTML=change(pctChange,"за период");
+  }
+  const markup = `${detail || inline ? "" : `<div class="chart-stats"><span class="readout">${fmtPrice(prices.at(-1))}</span><span class="small chart-caption">${change(pctChange, "за период")}</span></div>`}
+ <div class="plot-wrap"><div class="plot-box" role="slider" tabindex="0" aria-label="Значение графика по дате" aria-valuemin="1" aria-valuemax="${pts.length}" aria-valuenow="${pts.length}" aria-valuetext="${decimalDate(pts.at(-1).t)}, ${fmtPrice(prices.at(-1))}"><svg aria-hidden="true" viewBox="0 0 1000 100" preserveAspectRatio="none"><defs><linearGradient class="chart-wash" id="${scope}-wash" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-opacity=".48"/><stop offset=".72" stop-opacity=".19"/><stop offset="1" stop-opacity=".045"/></linearGradient></defs><path class="gridline" d="M0 0H1000M0 50H1000M0 100H1000" fill="none"/><path d="${line} L1000 100 L0 100 Z" fill="url(#${scope}-wash)"/><path d="${line}" class="trace"/></svg><i class="hairline" hidden></i><i class="range-origin" hidden aria-hidden="true"></i><span class="plot-date" hidden aria-hidden="true"></span><i class="trace-dot" style="left:100%;top:${xy.at(-1)[1]}%" aria-hidden="true"></i></div>
+ <div class="axis-y" aria-hidden="true"><span>${fmt(top, digits)}</span><span>${fmt((top + bottom) / 2, digits)}</span><span>${fmt(bottom, digits)}</span></div></div>
+ <div class="axis-x"><span>${decimalDate(pts[0].t)}</span><span>${decimalDate(pts.at(-1).t)}</span></div>
+ `;
+  foot.insertAdjacentHTML("beforebegin", markup);
+  syncSegments();
+  const plot = $(".plot-box", host);
+  let cursor = pts.length - 1;
+  const show = (i, reading) => {
+    cursor = Math.max(0, Math.min(pts.length - 1, i));
+    const [x, y] = xy[cursor],
+      p = pts[cursor];
+    if (detail) setDetailPrice(reading ? p : null, h, fmtPrice(p.c));
+    else {
+      $(".readout", readings).textContent = fmtPrice(p.c);
+      $(".chart-caption", readings).innerHTML = reading
+        ? esc(decimalDate(p.t, true))
+        : change(pctChange, "за период");
+    }
+    const dot = $(".trace-dot", plot),
+      hair = $(".hairline", plot);
+    dot.style.left = hair.style.left = `${x / 10}%`;
+    dot.style.top = `${y}%`;
+    hair.hidden = !reading;
+    plot.toggleAttribute("data-reading",reading);
+    const date=plot.querySelector(".plot-date");
+    date.hidden=!reading;
+    if(reading){
+      date.textContent=decimalDate(p.t);
+      date.style.setProperty("--point-x",x/10+"%");
+      date.toggleAttribute("data-below",y<42);
+    }
+    plot.setAttribute("aria-valuenow", String(cursor + 1));
+    plot.setAttribute(
+      "aria-valuetext",
+      `${decimalDate(p.t, true)}, ${fmtPrice(p.c)}`,
+    );
+  };
+  const band=document.createElement("span");
+  band.className="interval-band";
+  band.hidden=true;
+  plot.append(band);
+  const reset=document.createElement("button");
+  reset.type="button"; reset.className="interval-reset"; reset.dataset.action="text"; reset.textContent="Снять выделение"; reset.hidden=true;
+  foot.before(reset);
+  let startIndex=null, endIndex=null, pointer=null;
+  function clearRange() {
+    startIndex=endIndex=null; pointer=null;
+    band.hidden=reset.hidden=true;
+    plot.querySelector(".range-origin").hidden=true;
+    show(pts.length-1,false);
+  }
+  function nearest(clientX) {
+    const rect=plot.getBoundingClientRect();
+    const x=(clientX-rect.left)*1000/rect.width;
+    return xy.reduce((best,p,i)=>Math.abs(p[0]-x)<Math.abs(xy[best][0]-x)?i:best,0);
+  }
+  function selectTo(index) {
+    show(index,true);
+    endIndex=index;
+    const a=Math.min(startIndex,index), b=Math.max(startIndex,index);
+    band.hidden=reset.hidden=a===b;
+    const origin=plot.querySelector(".range-origin");
+    origin.hidden=a===b;
+    origin.style.left=xy[startIndex][0]/10+"%";
+    origin.style.top=xy[startIndex][1]+"%";
+    if(a===b)return;
+    Object.assign(band.style,{left:xy[a][0]/10+"%",width:(xy[b][0]-xy[a][0])/10+"%"});
+    const delta=prices[b]-prices[a], sign=delta<0?"−":delta>0?"+":"";
+    const amount=sign+fmtPrice(Math.abs(delta));
+    const dates=decimalDate(pts[a].t,true)+" — "+decimalDate(pts[b].t,true);
+    const pct=prices[a] ? change(delta/prices[a]*100) : "";
+    $(detail?"#asset-value":".readout",detail?main:readings).textContent=amount;
+    $(detail?"#asset-change":".chart-caption",detail?main:readings).innerHTML=pct+" · "+esc(dates);
+    plot.setAttribute("aria-valuetext",dates+", изменение "+amount);
+  }
+  reset.onclick=()=>{clearRange();plot.focus()};
+  plot.addEventListener("pointerdown",e=>{
+    if(!e.isPrimary || e.button!==0)return;
+    if(e.pointerType!=="mouse")plot.focus({preventScroll:true});
+    pointer=e.pointerId;plot.setPointerCapture(pointer);
+    startIndex=nearest(e.clientX);selectTo(startIndex);
   });
-  closeCityPicker();
-  const list = $('#re-list');
-  if (list) list.innerHTML = realtyRowsHtml();
-}
-
-function filterCityOptions(query) {
-  const q = query.trim().toLowerCase();
-  $$('#re-city-list .city-option').forEach((btn) => {
-    btn.hidden = !!q && !(btn.querySelector('span')?.textContent || '').toLowerCase().includes(q);
+  plot.addEventListener("pointermove",e=>{
+    if(e.pointerId===pointer)selectTo(nearest(e.clientX));
+    else if(startIndex===null)show(nearest(e.clientX),true);
   });
+  plot.addEventListener("pointerup",e=>{
+    if(e.pointerId!==pointer)return;
+    selectTo(nearest(e.clientX));pointer=null;
+    if(startIndex===endIndex){
+      if(e.pointerType==="mouse")clearRange();
+      else {startIndex=endIndex=null;show(nearest(e.clientX),true)}
+    }
+  });
+  plot.addEventListener("pointercancel",clearRange);
+  plot.addEventListener("pointerleave",e=>{if(startIndex===null && e.pointerType==="mouse")show(pts.length-1,false)});
+  plot.addEventListener("blur",()=>{if(startIndex===null)show(pts.length-1,false)});
+  plot.addEventListener("keydown",e=>{
+    if(e.key==="Escape")return clearRange();
+    if(!["ArrowLeft","ArrowRight","Home","End"].includes(e.key))return;
+    e.preventDefault();
+    const next=Math.max(0,Math.min(pts.length-1,e.key==="Home"?0:e.key==="End"?pts.length-1:cursor+(e.key==="ArrowLeft"?-1:1)));
+    if(e.shiftKey){startIndex??=cursor; selectTo(next)}
+    else {clearRange();show(next,true)}
+  });
+
+}
+const typeRoute = {
+  fx: "fx",
+  metal: "metals",
+  stock: "stocks",
+  crypto: "crypto",
+};
+const groupStamp = (t) => metadata.market.updated[typeRoute[t]];
+function visibleText(value) {
+  return String(value ?? "")
+    .replace(/БН\.ру/gi, "БН")
+    .replace(/(\d)\.(?=\d)/g, "$1,")
+    .replace(/\bInc\./g, "Inc")
+    .replace(/\bCorp\./g, "Corp")
+    .replace(/\.\s+(?=[А-ЯЁA-Z])/g, ", ")
+    .replace(/[.·]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+const display = (value) => esc(visibleText(value));
+function monthsText(n) {
+  const forms = ["месяц", "месяца", "месяцев"],
+    rules = new Intl.PluralRules("ru").select(n);
+  return n + " " + forms[rules === "one" ? 0 : rules === "few" ? 1 : 2];
+}
+function termText(value) {
+  if (!value) return "Уточнить";
+  const text = String(value).toLowerCase();
+  if (text.includes("бессрочно")) return "Без срока";
+  if (text.startsWith("от") && text.includes("до")) {
+    const bounds = text.match(/\d+/g);
+    if (bounds?.length === 2) {
+      const last = Number(bounds[1]) * (/\d\s*г/.test(text) ? 12 : 1);
+      return bounds[0] + "–" + monthsText(last);
+    }
+  }
+  if (text.startsWith("от")) {
+    const start = text.match(/\d+/);
+    if (start) return "От " + start[0] + " месяцев";
+  }
+  return visibleText(
+    String(value)
+      .replace(/(\d+)\s*мес\.?/gi, (_, n) => monthsText(Number(n)))
+      .replace(
+        /(\d+)\s*г\.?($|\s)/gi,
+        (_, n, space) => n + " " + (Number(n) === 1 ? "год" : "года") + space,
+      ),
+  );
+}
+function brandSign(group, key, fallback, explicitUrl = "") {
+  const path = explicitUrl || window.LISTING_MEDIA?.[group]?.[key];
+  if (path) {
+    return `<span class="company-mark"><img alt="" width="30" height="30" loading="lazy" referrerpolicy="no-referrer" src="${esc(path)}" onerror="this.replaceWith(document.createTextNode(${JSON.stringify(visibleText(fallback))}))"></span>`;
+  }
+  return `<span aria-hidden="true" class="company-mark ticker-mark">${display(fallback)}</span>`;
+}
+const metalImages = { XAU: "v2/metals/XAU.webp", XAG: "v2/metals/XAG.webp", XPT: "v2/metals/XPT.webp", XPD: "v2/metals/XPD.webp" };
+function metalMark(code) {
+  return metalImages[code] ? '<img class="ingot" src="'+metalImages[code]+'" width="54" height="48" alt="">' : '<span class="element-symbol">'+esc(code)+'</span>';
+}
+function catalogField(label,id,choices,value) {
+  return `<label class="field">${esc(label)}<select id="${esc(id)}"><div class="picker-options">${options(choices,value)}</div></select></label>`;
+}
+function marketSort(t) {
+  const choices=[["","По умолчанию"],["up","Сначала рост"],["down","Сначала снижение"],["name","По названию"]];
+  if(t==="crypto")choices.push(["cap","По капитализации"],["volume","По обороту"]);
+  return catalogField("Сортировка","market-sort",choices,state.sort);
+}
+function displayTools(prefix,view,trend,chartLabel="Мини-график"){
+  const make=(action,label,pressed,path)=>`<button type="button" data-display="${action}" aria-label="${label}" title="${label}" aria-pressed="${pressed}"><svg viewBox="0 0 24 24" aria-hidden="true">${path}</svg></button>`;
+  return `<div class="display-tools" data-display-for="${prefix}" role="group" aria-label="Отображение"><div class="view-modes" role="group" aria-label="Вид каталога">${make("list","Список",view==="list",'<path d="M4 6h2m3 0h11M4 12h2m3 0h11M4 18h2m3 0h11"/>')}${make("grid","Карточки",view!=="list",'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>')}</div>${trend===null?"":make("trend",chartLabel,!!trend,'<path d="M3 4v16h18M6 15l4-5 4 2 6-7"/>')}</div>`;
+}
+document.addEventListener("click",e=>{
+  const b=e.target.closest("[data-display]");if(!b)return;
+  const group=b.closest("[data-display-for]"), prefix=group.dataset.displayFor,action=b.dataset.display,trend=action==="trend";
+  const on=b.getAttribute("aria-pressed")!=="true";
+  if(trend)b.setAttribute("aria-pressed",String(on));
+  else group.querySelectorAll("[data-display]:not([data-display=trend])").forEach(el=>el.setAttribute("aria-pressed",String(el===b)));
+  if(!trend)syncSegments();
+  if(prefix==="accounts"){
+    accountView=action;
+    try{localStorage.setItem("monetka.accounts.view",accountView)}catch{}
+    accountRows();return;
+  }
+  if(prefix==="dep"){if(trend)state.depositTrend=on;else state.depositView=action;depositRows()}
+  else if(prefix==="re"){if(trend)state.realtyTrend=on;else state.propertyView=action==="grid"?"cards":"list";realtyRows()}
+  else {if(trend)state.sparks=on;else marketView=action;marketsRows()}
+  try {
+    localStorage.setItem("monetka.market.view",marketView);localStorage.setItem("monetka.market.sparks",state.sparks?"on":"off");
+    localStorage.setItem("monetka.display",JSON.stringify([state.depositView,state.depositTrend,state.propertyView,state.realtyTrend]));
+  }catch{}
+});
+try{
+  const p=JSON.parse(localStorage.getItem("monetka.display"));
+  if(Array.isArray(p)){state.depositView=p[0]==="grid"?"grid":"list";state.depositTrend=p[1]===true;state.propertyView=p[2]==="list"?"list":"cards";state.realtyTrend=p[3]===true}
+}catch{}
+function quoteSpark(type,x){
+  const h=historyFor(type+":"+itemId(type,x),true);
+  if(h)return sparkPlot(h.points.slice(-28).map(p=>p.c));
+  if(Array.isArray(x.spark) && x.spark.length>=2)return sparkPlot(x.spark);
+  return "";
+}
+function marketTabs(attribute,pairs,selected,label) {
+  return `<div class="desk-tabs" role="group" aria-label="${esc(label)}">${pairs.map(([k,title])=>`<button type="button" ${attribute}="${esc(k)}" ${attribute==="data-crypto-unit"?'aria-label="'+(k==="USD"?"Доллары США":"Рубли")+'"':""} aria-pressed="${k===selected}">${display(title)}</button>`).join("")}</div>`;
 }
 
+function fxConverter() {
+  const currencies=byType.fx.filter(x=>finite(x.value)&&x.value>0);
+  if(!currencies.length)return "";
+  const list=options(currencies.map(x=>[x.code,x.code]),state.fxCode);
+  return `<aside class="desk-aside wallet-converter"><h2>Конвертер</h2>
+  <div class="wallet-stack"><div class="wallet-entry"><label for="convert-value">Сумма</label><div class="wallet-sum"><input id="convert-value" type="number" step="any" min="0" value="${esc(state.fxAmount)}" inputmode="decimal"><span data-unit-slot="from"></span></div></div>
+  <button data-action="secondary" id="convert-swap" type="button" aria-label="Поменять валюты местами" title="Поменять валюты местами">${svgIcon("fx")}</button>
+  <div class="wallet-entry receipt"><label for="convert-result">Результат</label><div class="wallet-sum"><output id="convert-result" for="convert-value convert-code"></output><span data-unit-slot="to"></span></div></div></div>
+  <span class="field wallet-currency"><select id="convert-code" aria-label="Иностранная валюта"><div class="picker-options">${list}</div></select></span><b id="fixed-rub">RUB</b></aside>`;
+}
+function updateConverter() {
+  const input=$("#convert-value"),x=getAsset("fx",state.fxCode);
+  if(!input||!x)return;
+  const fromRub=state.fxFromRub, picker=$(".wallet-currency"),rub=$("#fixed-rub");
+  const source=$("[data-unit-slot=from]"),target=$("[data-unit-slot=to]");
+  const pickerSlot=fromRub?target:source, rubSlot=fromRub?source:target;
+  if(picker.parentElement!==pickerSlot)pickerSlot.append(picker);
+  if(rub.parentElement!==rubSlot)rubSlot.append(rub);
+  state.fxAmount=input.value;
+  const value=input.valueAsNumber;
+  $("#convert-result").textContent=Number.isFinite(value)&&value>=0?fmt(fromRub?value/x.value:value*x.value,2):"—";
+}
+function sparkPlot(values,label) {
+  const data=(values||[]).filter(finite).map(Number);
+  if(data.length<2) return "";
+  const lo=Math.min(...data), hi=Math.max(...data);
+  const point=(v,i)=>`${(2+176*i/(data.length-1)).toFixed(1)},${(hi===lo?18:31-26*(v-lo)/(hi-lo)).toFixed(1)}`;
+  return `<svg class="metal-spark" viewBox="0 0 180 36" preserveAspectRatio="none" role="img" aria-label="${esc(label || (data.length===2 ? 'Изменение цены за день' : 'Динамика цены по последним '+data.length+' наблюдениям'))}"><polyline points="${data.map(point).join(" ")}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>`;
+}
+
+function metalTile(x) {
+  const oz=state.metalUnit==="oz";
+  const price=oz?x.ozRub:x.price;
+  return `<button class="metal-card" data-metal="${esc(x.code)}" data-asset="metal:${esc(x.id)}">
+    <span class="metal-identity">${metalMark(x.code)}<span><b>${display(getName("metal",x))}</b><small>${esc(x.code)}</small></span></span>
+    ${quoteSpark("metal",x)}
+    <strong class="metal-price">${finite(price)?money(price,2):"—"} <small>/ ${oz?"тр. унц.":"г"}</small></strong>
+    <span class="metal-change">${change(x.change24h,"за день")}</span>
+  </button>`;
+}
+
+function compactAmount(v,symbol) {
+  if (!finite(v)) return "—";
+  const n=Number(v);
+  for(const [scale,label] of [[1e12,"трлн"],[1e9,"млрд"],[1e6,"млн"],[1e3,"тыс."]]) {
+    if(n>=scale) return `${fmt(n/scale,2)} ${label} ${symbol}`;
+  }
+  return `${fmt(n,2)} ${symbol}`;
+}
+
+function coinTile(x) {
+  const unit=state.cryptoUnit, rub=unit==="RUB", rate=rub?fxRateOn(metadata.market.updated.crypto):1;
+  const cap=finite(rate)&&finite(x.marketCap)?rate*x.marketCap:null;
+  const pct=dailyPercent("crypto",x);
+  return `<button class="coin-tile" data-asset="crypto:${esc(x.id)}">
+    <span class="coin-heading">${tokenFor("crypto",x)}<span><b>${display(getName("crypto",x))}</b>${getName("crypto",x)===x.symbol?"":`<small>${display(x.symbol)}</small>`}</span></span>
+    <span class="coin-price">${getValue("crypto",x)}</span><span class="coin-change">${change(pct,"за день")}</span>
+    ${finite(cap)?`<span class="coin-cap"><small>Капитализация</small><b>${compactAmount(cap,unitSymbol[unit])}</b></span>`:""}
+  </button>`;
+}
+
+function exchangeTabs() {
+  return marketTabs("data-exchange",[["","Все"],...Array.from(new Set(byType.stock.map(x=>x.market).filter(Boolean)),m=>[m,sourceName(m)])],state.exchange,"Биржа");
+}
+
+function catalogTableHead(t) {
+  return `<div class="list-row head desk-table-head"><div class="table-order">${t==="stock"?exchangeTabs():"<strong>Курс к рублю</strong>"}${marketSort(t)}</div><span class="right">Цена</span><span class="right">За день</span></div>`;
+}
+
+let marketView = 'list';
+try { if (localStorage.getItem('monetka.market.view') === 'grid') marketView = 'grid'; state.sparks=localStorage.getItem('monetka.market.sparks')!=='off'; } catch {}
+
+function pageMarkets() {
+  const type = listType[page];
+  const titles = { fx: 'Курсы валют', crypto: 'Котировки монет', stock: 'Котировки акций', metal: 'Учётные цены' };
+  const units=type==="stock"?catalogField("Биржа","quote-exchange",[["","Все биржи"],...Array.from(new Set(byType.stock.map(x=>x.market).filter(Boolean)),v=>[v,sourceName(v)])],state.exchange)
+    :type==="crypto"?catalogField("Валюта цены","quote-unit",[["USD","Доллар США"],["RUB","Рубль"]],state.cryptoUnit)
+    :type==="metal"?catalogField("Единица веса","quote-unit",[["gram","За грамм"],["oz","За унцию"]],state.metalUnit):"";
+  return sectionBanner(page) + `<section class="market-section"><header class="catalog-toolbar"><h2>${titles[type]}</h2><div class="catalog-fields">${units}${marketSort(type)}</div>${resetControl()}${displayTools("quote",marketView,state.sparks)}</header>
+    <div id="market-list"></div></section>` + (type === 'crypto' ? '<button data-action="secondary" class="quiet" data-crypto-info>О ценах</button>' : '');
+}
+
+function quoteItem(type, x) {
+  const id = itemId(type, x);
+  const code = x.symbol || x.code || x.ticker;
+  const ounce = state.metalUnit === 'oz';
+  const metalPrice = ounce ? x.ozRub : x.price;
+  const price = type === 'metal' ? (finite(metalPrice) ? money(metalPrice,2) + (ounce ? ' / тр. унц.' : ' / г') : '—') : getValue(type,x);
+  let note = type === 'stock' ? x.market : sourceName(x.source);
+  if (type === 'crypto' && finite(x.marketCap)) {
+    const rate = state.cryptoUnit === 'RUB' ? fxRateOn(metadata.market.updated.crypto) : 1;
+    if (finite(rate)) note = 'Капитализация ' + compactAmount(rate * x.marketCap,unitSymbol[state.cryptoUnit]);
+  }
+  const spark=state.sparks?quoteSpark(type,x):"";
+  return `<button class="market-item" data-asset="${esc(type+':'+id)}" ${type==='metal'?'data-metal="'+esc(x.code)+'"':''}>
+    <span class="asset-id">${tokenFor(type,x)}<span><b data-link-label>${display(getName(type,x))}</b><small>${display(code)}</small></span></span>
+    <strong>${price}</strong><span class="movement">${change(dailyPercent(type,x),'за день')}</span>
+    <small class="quote-note">${display(note || '')}</small>${spark?`<span class="quote-spark">${spark}</span>`:""}</button>`;
+}
+
+function marketTableRow(t,x) {
+  const stock=t==="stock", pct=x.change24h, key=x.symbol||x.code||x.ticker;
+  return `<button class="list-row desk-quote-row" data-asset="${esc(t+":"+itemId(t,x))}"><span class="asset-id">${tokenFor(t,x)}<span><span class="name">${display(getName(t,x))}</span><small class="asset-meta"><span>${display(key)}</span><span>${display(stock?x.market:sourceName(x.source))}</span></small></span></span><span class="val">${getValue(t,x)}</span><span class="delta"><span class="${stock ? (pct>0?"daily-up":pct<0?"daily-down":"daily-flat") : ""}">${change(pct)}</span></span></button>`;
+}
+
+function marketsRows() {
+  syncReset();
+  const prior=resultPositions($("#market-list"));
+  const t=listType[page];
+  const rows=t==="stock" && state.exchange ? byType[t].filter(x=>x.market===state.exchange) : [...byType[t]];
+  if(state.sort==="name")rows.sort((a,b)=>getName(t,a).localeCompare(getName(t,b),"ru"));
+  if(state.sort==="volume")rows.sort((a,b)=>(b.volume||0)-(a.volume||0));
+  if(state.sort==="cap")rows.sort((a,b)=>(b.marketCap||0)-(a.marketCap||0));
+  if(["up","down"].includes(state.sort)){
+    const movement=new Map(rows.map(x=>[x,dailyPercent(t,x)]));
+    rows.sort((a,b)=>{
+      const n=movement.get(a),m=movement.get(b);
+      if(!finite(n)||!finite(m))return Number(finite(m))-Number(finite(n));
+      return (m-n)*(state.sort==="up"?1:-1);
+    });
+  }
+  const visible=rows.slice(0,state.limit);
+  const content = `<div class="market-results" data-view="${marketView}" data-sparks="${state.sparks}">${visible.map(x => quoteItem(t,x)).join("")}</div>`;
+  if(t==="stock")$(".cover-figures").innerHTML=figureList("stocks");
+  $("#market-list").innerHTML=rows.length?content+more(rows.length):empty("Котировок пока нет");
+  animateResults($("#market-list"),prior);
+}
+
+function depositPage() {
+  const banks=[["","Все банки"],...Array.from(new Set(deposits.items.map(d=>d.bank))).sort((a,b)=>a.localeCompare(b,"ru")).map(n=>[n,n])];
+  const fields=`<label class="field">Сумма, ₽<input id="dep-amount" type="number" min="1" max="1000000000000" step="any" inputmode="decimal" value="${esc(state.amount)}"></label>
+    <label class="field">Срок, мес.<input id="dep-term" type="number" min="1" max="120" step="1" inputmode="numeric" placeholder="Любой" value="${esc(state.term?state.months:"")}"></label>
+    ${catalogField("Банк","dep-bank",banks,state.bank)}`;
+  const sort=catalogField("Сортировка","dep-sort",[["rate","Выше ставка"],["bank","По банку"]],state.depositSort);
+  return bankCatalogPage("deposits","Вклады банков",fields,"match-count",sort,displayTools("dep",state.depositView,state.depositTrend,"Рост вклада"),'<div id="deposits-list"></div>');
+}
+function bankCatalogPage(section,title,fields,counter,sort,tools,results){
+  return `<section class="bank-catalog" aria-label="${title}">
+    <header class="market-cover cover-${section} bank-banner"><div class="bank-intro"><h1>${title}</h1>
+      <div class="catalog-toolbar bank-filters"><div class="catalog-fields">${fields}</div></div></div>
+      <div class="cover-art" aria-hidden="true"><img alt="" decoding="async" src="${sectionMedia[section]}"></div></header>
+    <div class="filter-heading bank-results-heading"><h2><output id="${counter}" aria-live="polite"></output></h2><div class="bank-result-controls">${sort}${resetControl()}${tools}</div></div>
+    ${results}</section>`;
+}
+function changedFilters() {
+  if(page==="accounts")return accountFilters.type!==accountDefaults.type || accountFilters.sort!==accountDefaults.sort;
+  if(page==="deposits"){
+    const amount=$("#dep-amount"),term=$("#dep-term");
+    return (amount?amount.value!== "500000":state.amount!==500000) || (term?term.value!=="" || term.validity.badInput:state.term) || state.bank || state.depositSort!=="rate";
+  }
+  if(page==="realty")return state.city || state.rooms || state.reSource || state.sort;
+  return state.sort || (page==="stocks" && state.exchange) || (page==="crypto" && state.cryptoUnit!=="USD") || (page==="metals" && state.metalUnit!=="gram");
+}
+function resetControl(){
+  return `<button data-action="text" class="quiet reset-filters" data-filter-reset ${changedFilters()?"":"hidden"}>Сбросить фильтры</button>`;
+}
+function syncReset(){
+  const button=main.querySelector("[data-filter-reset]");
+  if(button)button.hidden=!changedFilters();
+}
+function resetCatalog(){
+  if(page==="accounts"){
+    Object.assign(accountFilters,accountDefaults);
+    main.innerHTML=accountsPage();accountRows();syncSegments();
+    main.querySelector("[data-account-kind][aria-pressed=true]")?.focus({preventScroll:true});
+    return;
+  }
+  state.limit=30;state.sort="";
+  if(page==="realty")Object.assign(state,{city:"",rooms:"",reSource:""});
+  else if(page==="deposits")Object.assign(state,{amount:500000,months:12,term:false,bank:"",depositSort:"rate"});
+  else {
+    if(page==="stocks")state.exchange="";
+    if(page==="metals")state.metalUnit="gram";
+    if(page==="crypto")state.cryptoUnit="USD";
+    try {if(page==="crypto")localStorage.setItem("monetka.crypto.unit","USD")}catch{}
+  }
+  const section=main.querySelector(".catalog-toolbar")?.closest("section");
+  if(!section)return;
+  const template=document.createElement("template");
+  template.innerHTML=page==="realty"?realtyPage():page==="deposits"?depositPage():pageMarkets();
+  section.replaceWith(template.content.querySelector(".catalog-toolbar").closest("section"));
+  syncSegments();
+  if(page==="realty")realtyRows();else if(page==="deposits")depositRows();else {marketsRows();if(page==="crypto")$(".cover-figures").innerHTML=figureList("crypto")}
+  main.querySelector(".catalog-toolbar :is(input,select:not([hidden]),.select-fallback)")?.focus({preventScroll:true});
+}
+let cardCatalog = [];
+const accountDefaults={type:"debit",sort:"payout",limit:20};
+const accountFilters={...accountDefaults};
+let accountView="list";
+try {if(localStorage.getItem("monetka.accounts.view")==="grid")accountView="grid"}catch{}
+const cardPalette={
+  "Т-Банк":["#292a2c","#0a0c10"],"Альфа-Банк":["#ff4835","#b20d1d"],"Сбербанк":["#3abd98","#0b7255"],"ВТБ":["#1768dc","#062865"],"Газпромбанк":["#4668f4","#101e55"],"Россельхозбанк":["#4b9e35","#195132"],"Совкомбанк":["#e75e37","#a72526"],"Яндекс Банк":["#9555eb","#431172"],"МТС Банк":["#ef3040","#971a32"],"ПСБ":["#ea652e","#30447d"],"Озон Банк":["#3374fc","#2522b5"],"Уралсиб":["#5386ce","#243d90"],"ОТП Банк":["#77ab34","#275435"],"Ак Барс":["#19ae90","#076e68"],"МКБ":["#d71d3c","#7b1e3f"]
+};
+let businessAccounts = [];
+const cardPayouts = {};
+function accountSortOptions(type){
+  const common=[["payout","Выше выплата"],["fee","Дешевле обслуживание"]];
+  if(type==="debit")common.push(["reward","Выше кешбэк"]);
+  if(type==="credit")common.push(["grace","Дольше без процентов"]);
+  return common;
+}
+function accountsPage(){
+  const {type,sort}=accountFilters;
+  const types=[["debit","Дебетовые"],["credit","Кредитные"],["business","Для бизнеса"]];
+  const tabs=`<div class="account-kinds" role="group" aria-label="Категория предложения">${types.map(([key,label])=>`<button type="button" data-account-kind="${key}" aria-pressed="${key===type}">${label}</button>`).join("")}</div>`;
+  return bankCatalogPage("accounts","Карты и счета",tabs,"account-total",catalogField("Сортировка","acc-sort",accountSortOptions(type),sort),displayTools("accounts",accountView,null),'<div id="accounts-list"></div>');
+}
+function payoutFor(product){
+  return product.payout ?? cardPayouts[accountKey(product)];
+}
+function productSortValue(product,sort){
+  if(sort==="payout")return payoutFor(product);
+  if(sort==="fee" && product.type==="business")return product.monthlyFee;
+  const raw=product[sort]||"";
+  const match=raw.replace(/[\s\u00a0\u202f]/g,"").match(/\d+(?:[,.]\d+)?/);
+  if(!match)return null;
+  let amount=Number(match[0].replace(",","."));
+  if(sort==="fee" && /в год/i.test(raw))amount/=12;
+  if(sort==="fee" && /в день/i.test(raw))amount*=365/12;
+  if(sort==="grace" && /мес/i.test(raw))amount*=30;
+  return amount;
+}
+function accountProductImage(card){
+  return card.type==="business"?`<div class="business-mark" aria-hidden="true">${brandSign("bank",card.bank,card.bank[0],card.logo||"")}</div>`:cardFace(card);
+}
+function cardFace(c){
+  const [a,b]=c.tint ? [c.tint, c.tint] : (cardPalette[c.bank]||["#466d76","#183540"]);
+  const bankLogo = window.LISTING_MEDIA?.bank?.[c.bank] || c.logo || "";
+  return `<div class="card-stage" aria-hidden="true"><div class="bank-plastic" data-issuer="${esc(c.bank)}" data-product="${esc(c.name)}" style="--card-a:${a};--card-b:${b}"><div class="card-engraving"></div><span class="card-issuer">${esc(c.bank)}</span>${bankLogo?`<span class="plastic-mark" style="background-image:url(${esc(bankLogo)})"></span>`:""}<i class="card-chip"></i><b class="card-product">${esc(c.name)}</b>${c.image?`<img loading="lazy" decoding="async" ${c.bank==="Т-Банк" && c.name==="Black"?'data-front-face':'crossorigin="anonymous"'} referrerpolicy="no-referrer" src="${esc(c.image)}" alt="">`:""}</div></div>`;
+}
+function accountKey(c){return String(c.id || c.key || "")}
+function accountLink(c){return "#/accounts/"+encodeURIComponent(accountKey(c))}
+function cardMetric(label,value){
+  return value?`<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`:"";
+}
+function accountDetail(id){
+  const card=businessAccounts.find(c=>accountKey(c)===id)||cardCatalog.find(c=>accountKey(c)===id);
+  if(!card)return missingDetail("accounts");
+  const business=card.type==="business",credit=card.type==="credit";
+  const goHref = card.id ? `/api/go?id=${encodeURIComponent(card.id)}` : safeUrl(card.url);
+  const action = goHref ? `<a class="detail-action" data-action="primary" target="_blank" rel="noreferrer" href="${esc(goHref)}">Оформить ↗</a>` : "";
+  const termFacts = Array.isArray(card.terms) && card.terms.length
+    ? card.terms.map(t => cardMetric(t.label, t.value)).join("")
+    : cardMetric("Обслуживание",card.fee)+(business?"":credit?cardMetric("Кредитный лимит",card.limit)+cardMetric("Льготный период",card.grace)+cardMetric("Ставка годовых",card.apr):cardMetric("Кешбэк",card.reward));
+  const payout=payoutFor(card);
+  const perksHtml = Array.isArray(card.perks) && card.perks.length
+    ? `<section class="card-extra"><h2>Преимущества</h2><ol>${card.perks.map(p => `<li><span>${esc(p)}</span></li>`).join("")}</ol></section>`
+    : "";
+  const note = textsData.items?.cards?.note || cardsMeta.note;
+  main.innerHTML=`<article class="card-profile"><a class="back-to-cards" href="#/accounts" data-return-account-kind="${card.type}">‹ Карты и счета</a>
+    <header class="card-profile-head"><div><p>${esc(card.bank)} · ${business?"Расчётный счёт":credit?"Кредитная карта":"Дебетовая карта"}</p><h1>${esc(card.name)}</h1>${action}</div>${accountProductImage(card)}</header>
+    <section class="card-profile-terms"><h2>${business?"Условия счёта":"Условия карты"}</h2><dl>${card.benefit?cardMetric("Выгода",card.benefit):""}${termFacts}${payout!=null?cardMetric("Выплата за оформление",money(payout)):""}</dl></section>${perksHtml}
+    <footer><dl class="card-sources">
+      ${note?`<div><dt>Примечание</dt><dd>${esc(note)}</dd></div>`:""}
+      ${cardsMeta.updated?`<div><dt>Дата данных</dt><dd><time>${esc(decimalDate(cardsMeta.updated, true))}</time></dd></div>`:""}
+    </dl></footer></article>`;
+}
+function accountRows(){
+  const {type,limit,sort}=accountFilters;
+  const business=type==="business",credit=type==="credit";
+  const matches=(business?businessAccounts:cardCatalog).filter(c=>c.type===type);
+  matches.sort((a,b)=>{
+    if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+    const left=productSortValue(a,sort),right=productSortValue(b,sort);
+    if(left==null || right==null)return Number(left==null)-Number(right==null);
+    return sort==="fee"?left-right:right-left;
+  });
+  $("#account-total").textContent=business?counted(matches.length,"счёт","счёта","счетов"):counted(matches.length,"карта","карты","карт");
+  syncReset();
+  const list=$("#accounts-list"),prior=resultPositions(list);
+  const metrics=[["payout","За оформление"],["fee","Обслуживание"]];
+  if(!business)metrics.push(credit?["grace","Льготный период"]:["reward","Кешбэк"]);
+  const rows=matches.slice(0,limit).map(c=>`<a class="list-row account-row" href="${accountLink(c)}">
+    <div class="account-identity">${accountProductImage(c)}<span><b data-link-label>${esc(c.name)}</b><small>${esc(c.bank)}</small></span></div>
+    ${metrics.map(([key,label])=>{
+      const payout=payoutFor(c);
+      const value=key==="payout"?(payout!=null?money(payout):"—"):(c[key]||"—");
+      return `<span class="account-value"><small>${label}</small>${esc(value)}</span>`;
+    }).join("")}</a>`).join("");
+  list.innerHTML=rows?`<div class="catalog bank-results account-results" data-view="${accountView}" data-type="${type}">
+    <div class="list-row account-row head" aria-hidden="true"><span>${business?"Счёт":"Карта"}</span>${metrics.map(([,label])=>`<span>${label}</span>`).join("")}</div>${rows}</div>`:empty("Предложений пока нет");
+  if(matches.length>limit)list.insertAdjacentHTML("beforeend",`<button data-action="secondary" class="quiet center load-next" data-account-more>Показать ещё ${Math.min(20,matches.length-limit)} <span aria-hidden="true">＋</span></button>`);
+  animateResults(list,prior);
+}
+document.addEventListener("click",e=>{
+  if(e.target.closest("[data-account-more]")){accountFilters.limit+=20;accountRows()}
+});
+document.addEventListener("click",e=>{
+  const back=e.target.closest("[data-return-account-kind]");
+  if(back && accountFilters.type!==back.dataset.returnAccountKind){Object.assign(accountFilters,accountDefaults,{type:back.dataset.returnAccountKind})}
+  const button=e.target.closest("[data-account-kind]");
+  if(!button || button.dataset.accountKind===accountFilters.type)return;
+  accountFilters.type=button.dataset.accountKind;
+  accountFilters.limit=20;
+  if(!accountSortOptions(accountFilters.type).some(([key])=>key===accountFilters.sort))accountFilters.sort=accountDefaults.sort;
+  for(const tab of button.parentElement.querySelectorAll("[data-account-kind]"))tab.setAttribute("aria-pressed",String(tab===button));
+  main.querySelector("#acc-sort").closest(".field").outerHTML=catalogField("Сортировка","acc-sort",accountSortOptions(accountFilters.type),accountFilters.sort);
+  accountRows();syncSegments();
+});
+document.addEventListener("change",e=>{
+  if(e.target.id==="acc-sort"){accountFilters.sort=e.target.value;accountFilters.limit=20;accountRows()}
+});
+main.addEventListener("error",e=>{if(e.target.matches(".bank-plastic img"))e.target.remove()},{capture:true});
+// Only display isolated landscape fronts. Other source images can include scenery or portrait mockups.
+function showCardFront(img){
+  const face=img.parentElement;
+  if(img.hasAttribute("data-front-face")){
+    if(Math.abs(img.naturalWidth/img.naturalHeight-1.586)<.12)face.classList.add("has-art");
+    return;
+  }
+  const w=128,h=Math.round(w*img.naturalHeight/img.naturalWidth);
+  if(h<38 || h>200)return img.remove();
+  const canvas=document.createElement("canvas");canvas.width=w;canvas.height=h;
+  const ctx=canvas.getContext("2d",{willReadFrequently:true});
+  ctx.drawImage(img,0,0,w,h);
+  let pixels;
+  try{pixels=ctx.getImageData(0,0,w,h).data}catch{return img.remove()}
+  const alpha=(x,y)=>pixels[(y*w+x)*4+3];
+  let x1=w,y1=h,x2=-1,y2=-1,count=0;
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++)if(alpha(x,y)>215){
+    x1=Math.min(x1,x);x2=Math.max(x2,x);y1=Math.min(y1,y);y2=Math.max(y2,y);count++;
+  }
+  const bw=x2-x1+1,bh=y2-y1+1;
+  if(!count || Math.abs(bw/bh-1.586)>.075 || count/(bw*bh)<.96 ||
+    [[x1,y1],[x1,y2],[x2,y1],[x2,y2]].some(([x,y])=>alpha(x,y)>96))return img.remove();
+  Object.assign(img.style,{width:(100*w/bw)+"%",height:(100*h/bh)+"%",left:(-100*x1/bw)+"%",top:(-100*y1/bh)+"%",objectFit:"fill"});
+  face.classList.add("has-art");
+}
+main.addEventListener("load",e=>{if(e.target.matches(".bank-plastic img"))showCardFront(e.target)},{capture:true});
+main.addEventListener("pointermove",e=>{
+  const stage=e.target.closest(".card-stage");
+  if(!stage || e.pointerType==="touch" || reduced())return;
+  const r=stage.getBoundingClientRect(),x=Math.min(1,Math.max(0,(e.clientX-r.left)/r.width)),y=Math.min(1,Math.max(0,(e.clientY-r.top)/r.height));
+  const grid=stage.closest(".account-results")?.dataset.view==="grid";
+  stage.style.setProperty("--tilt-x",((.5-y)*(grid?32:20))+"deg");stage.style.setProperty("--tilt-y",((x-.5)*(grid?40:26))+"deg");stage.style.setProperty("--shine",(x*100)+"%");
+});
+main.addEventListener("pointerout",e=>{const stage=e.target.closest(".card-stage");if(stage&&!stage.contains(e.relatedTarget)){stage.style.removeProperty("--tilt-x");stage.style.removeProperty("--tilt-y");stage.style.removeProperty("--shine")}});
 function realtyPage() {
-  if (!S.realty) return loadingView('realty');
-  const msk = S.realty.stats?.moscow;
-  const russia = S.realty.stats?.russia;
-  const sources = S.realty.sources || [];
-  return `
-  ${sourceWarning()}
-  <div class="page-head">
-    <div><h1>${esc((S.texts?.items?.realty || {}).title || 'Недвижимость')}</h1>${(S.texts?.items?.realty || {}).sub ? `<p class="page-sub">${esc(S.texts.items.realty.sub)}</p>` : ''}</div>
-    <div class="head-meta">${sources.map((s) => sourcePill(s.name, s.meta)).join('')}<button class="btn btn--ghost btn--sm" data-action="refresh">${icon('refresh')} Обновить</button></div>
-  </div>
-
-  <div class="realty-stats">
-    ${msk ? `<div class="card stat-card">
-      <div class="stat-head"><span class="badge badge--blue">Москва</span><a class="link-more" href="${esc(msk.url)}" target="_blank" rel="noopener">${esc(msk.source)} ${icon('ext')}</a></div>
-      <div class="stat-big">${money(msk.avgPrice)}</div>
-      <div class="muted">средняя цена квартиры</div>
-      <div class="stat-rows">
-        <div><span>Цена м²</span><b>${money(msk.avgM2)}</b></div>
-        <div><span>Объявлений в базе</span><b>${num(msk.count, 0)}</b></div>
-        <div><span>Диапазон</span><b>${money(msk.min)} – ${money(msk.max)}</b></div>
-      </div>
-    </div>` : ''}
-    ${russia ? `<div class="card stat-card">
-      <div class="stat-head"><span class="badge">Россия</span><a class="link-more" href="${esc(russia.url)}" target="_blank" rel="noopener">${esc(russia.source)} ${icon('ext')}</a></div>
-      <div class="stat-big">${money(russia.median)}</div>
-      <div class="muted">медиана в выборке объявлений</div>
-      <div class="stat-rows">
-        <div><span>Средняя цена м²</span><b>${money(russia.avgM2)}</b></div>
-        <div><span>Объявлений в выборке</span><b>${num(russia.count, 0)}</b></div>
-        <div><span>Городов в выборке</span><b>${num(russia.cities, 0)}</b></div>
-      </div>
-    </div>` : ''}
-  </div>
-
-  <div class="filters">
-    <input type="search" id="re-search" placeholder="Город, район, метро или адрес…" value="${esc(S.re.q)}" autocomplete="off">
-    <select id="re-city" aria-label="Город">
-      <option value="all" ${S.re.city === 'all' ? 'selected' : ''}>Все города · ${num(realtyList().length, 0)}</option>
-      ${realtyCities().map((c) => `<option value="${esc(c.city)}" ${S.re.city === c.city ? 'selected' : ''}>${esc(c.city)} · ${num(c.count, 0)}</option>`).join('')}
-    </select>
-    <select id="re-source" aria-label="Источник">
-      <option value="all" ${S.re.source === 'all' ? 'selected' : ''}>Все источники</option>
-      ${sources.filter((s) => s.key !== 'moscow').map((s) => `<option value="${esc(s.name)}" ${S.re.source === s.name ? 'selected' : ''}>${esc(s.name)}${s.scope ? ` · ${esc(s.scope)}` : ''} · ${s.count}</option>`).join('')}
-    </select>
-    <select id="re-rooms" aria-label="Комнат">
-      <option value="all" ${S.re.rooms === 'all' ? 'selected' : ''}>Любая комнатность</option>
-      <option value="Студия" ${S.re.rooms === 'Студия' ? 'selected' : ''}>Студия</option>
-      <option value="1" ${S.re.rooms === '1' ? 'selected' : ''}>1 комната</option>
-      <option value="2" ${S.re.rooms === '2' ? 'selected' : ''}>2 комнаты</option>
-      <option value="3" ${S.re.rooms === '3' ? 'selected' : ''}>3 комнаты</option>
-      <option value="4" ${S.re.rooms === '4' ? 'selected' : ''}>4+ комнат</option>
-    </select>
-    <select id="re-sort" aria-label="Сортировка">
-      <option value="price" ${S.re.sort === 'price' ? 'selected' : ''}>Сначала дешёвые</option>
-      <option value="priceDesc" ${S.re.sort === 'priceDesc' ? 'selected' : ''}>Сначала дорогие</option>
-      <option value="m2" ${S.re.sort === 'm2' ? 'selected' : ''}>Цена м²</option>
-      <option value="area" ${S.re.sort === 'area' ? 'selected' : ''}>Площадь</option>
-    </select>
-    <button class="btn btn--ghost btn--sm" type="button" data-action="realty-map">${icon('pin')} На карте</button>
-  </div>
-  <div id="re-list">${realtyRowsHtml()}</div>
-  <p class="muted" style="font-size:10.5px;margin-top:12px">Объявления — выборка с Яндекса и Авито по всей России, Циана и БН.ру по Санкт-Петербургу; средние цены Москвы — оценка «Мир квартир». Цены и наличие уточняйте на сайте источника. Сервис не является оценкой недвижимости.</p>`;
+  return sectionBanner('realty') + '<section aria-labelledby="property-count">' + realtyFilterFields() + '<div id="realty-list" data-view="cards"><div class="property-list"></div></div></section>';
+}
+const tokenFor = (t, x) => {
+  if (t === "metal") return metalMark(x.code);
+  if (t === "stock") return brandSign("stock", x.ticker, x.ticker, x.logo || "");
+  if (t === "crypto") {
+    const sym = String(x.symbol || "").toLowerCase();
+    return brandSign("crypto", x.id, x.symbol, sym ? `/logos/crypto/${encodeURIComponent(sym)}.png` : "");
+  }
+  const symbols = {
+    USD: "$",
+    EUR: "€",
+    CNY: "¥",
+    GBP: "£",
+    CHF: "Fr",
+    JPY: "¥",
+    TRY: "₺",
+    KZT: "₸",
+    BYN: "Br",
+    AED: "دإ",
+  };
+  return `<span class="token currency-token" data-code="${esc(x.code)}" aria-hidden="true">${display(symbols[x.code] || x.code)}</span>`;
+};
+function heading(title, note = "") {
+  return `<div class="page-top"><div><h1>${esc(title)}</h1>${note ? `<p>${esc(note)}</p>` : ""}</div></div>`;
 }
 
-let realtyGallery = { id: '', images: [], index: 0 };
-let realtyGeoId = '';
-
-function realtyThumb(url) {
-  const value = String(url || '');
-  // У Avito подписанный query истекает — сам файл доступен без него.
-  return /img\.avito\.st/.test(value) ? value.split('?')[0] : value;
+function options(pairs, current) {
+  return pairs
+    .map(
+      ([v, s]) =>
+        `<option value="${esc(v)}"${v === current ? " selected" : ""}>${display(s)}</option>`,
+    )
+    .join("");
 }
 
-function realtyHiRes(url) {
-  return realtyThumb(url)
-    .replace(/\/minicard$/, '/main')
-    .replace(/realty_minicard$/, 'realty_main')
-    .replace('/s/640x480/', '/s/1280x960/');
+function empty(s) {
+  return `<div class="empty" role="status">${s}</div>`;
+}
+function more(n) {
+  return n > state.limit
+    ? `<button data-action="secondary" class="quiet center load-next" data-more>Показать ещё ${Math.min(30,n-state.limit)} <span aria-hidden="true">＋</span></button>`
+    : "";
+}
+function fitsTerm(d, months) {
+  const text = (d.termText || "").toLowerCase().replaceAll("ё", "е");
+  if (text.includes("бессрочно")) return true;
+  if (text.includes(","))
+    return (text.match(/\d+/g) || []).map(Number).includes(months);
+  const bounds = [...text.matchAll(/(\d+)\s*(мес|г\.?)?/g)].map(
+    (m) => Number(m[1]) * (m[2]?.startsWith("г") ? 12 : 1),
+  );
+  if (bounds.length > 1) return months >= bounds[0] && months <= bounds[1];
+  if (bounds.length === 1)
+    return text.includes("от") ? months >= bounds[0] : months === bounds[0];
+  return d.termDays ? months === Math.round(d.termDays / 30) : false;
+}
+function depMatches() {
+  return deposits.items
+    .filter(
+      (d) =>
+        (!d.currency || d.currency === "RUB") &&
+        (!state.bank || state.bank===d.bank) && (!state.term || fitsTerm(d, state.months)) &&
+        (!finite(d.min) || d.min <= state.amount) &&
+        (!finite(d.max) || d.max >= state.amount),
+    )
+    .sort((a, b) => state.depositSort==="bank"?a.bank.localeCompare(b.bank,"ru")||b.rate-a.rate:b.rate-a.rate);
 }
 
-function realtyGalleryHtml() {
-  const images = realtyGallery.images || [];
-  if (!images.length) return '<div class="realty-photo-wrap"><div class="realty-photo-empty">Нет фото</div></div>';
-  const index = Math.min(realtyGallery.index, images.length - 1);
-  const lowRes = /img\.avito\.st/.test(images[index]);
-  return `<div class="realty-photo-wrap${lowRes ? ' is-lowres' : ''}"${lowRes ? ` style="--photo:url('${esc(images[index])}')"` : ''} data-photo-open tabindex="0" role="button" aria-label="Открыть фото на весь экран">
-      <div class="realty-photo-empty">Нет фото</div>
-      <img class="realty-photo" src="${esc(images[index])}" alt="${esc(realtyGallery.title || 'Фото квартиры')}" loading="eager" referrerpolicy="no-referrer" onerror="this.remove()">
-      <span class="realty-photo-count">${index + 1} / ${images.length}</span>
-    </div>
-    ${images.length > 1 ? `<div class="realty-thumbs">${images.map((src, i) => `<button class="realty-thumb${i === index ? ' is-active' : ''}" type="button" data-realty-photo="${i}" aria-label="Фото ${i + 1}"><img src="${esc(src)}" alt="Фото ${i + 1}" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()"></button>`).join('')}</div>` : ''}`;
+function depositGrowth(d) {
+  if(!state.depositTrend || !finite(d.rate))return "";
+  const months=Array.from({length:120},(_,i)=>i+1).filter(n=>fitsTerm(d,n));
+  const term=months.includes(state.months)?state.months:months[0];
+  if(!term)return "";
+  const gain=state.amount*d.rate/100*term/12;
+  const samples=Array.from({length:term+1},(_,n)=>state.amount+gain*n/term);
+  return `<span class="deposit-trend"><small>Доход за ${monthsText(term)}</small><b>${money(gain)}</b>${sparkPlot(samples,"Расчётная сумма вклада по месяцам")}</span>`;
+}
+function depositRows() {
+  syncReset();
+  const prior=resultPositions($("#deposits-list"));
+  const amountInput = $("#dep-amount"), termInput = $("#dep-term");
+  const counter=$("#match-count");counter.textContent="";
+  if (!amountInput.value || !amountInput.validity.valid || !termInput.validity.valid) {
+    $("#deposits-list").innerHTML = empty("Введите сумму вклада и срок от 1 до 120 месяцев.");
+    return;
+  }
+  const rows = depMatches();counter.textContent=counted(rows.length,"предложение","предложения","предложений");
+  $("#deposits-list").innerHTML =
+    `<div class="catalog deposit-results bank-results" data-view="${state.depositView}"><div class="list-row deposit-row head"><span>Вклад</span><span class="right">Годовых</span><span class="right"><span class="term-column-title">Срок</span><span class="term-mobile-title">Ставка и срок</span></span></div>${rows.map((d) => `<button class="list-row deposit-row" data-deposit="${esc(d.id)}"><span class="asset-id bank-label">${brandSign("bank", d.bank, d.bank[0])}<span><span class="name" data-link-label>${display(d.bank)}</span><small>${display(d.name)}</small></span></span><span class="val">${fmt(d.rate)}%</span><span class="right small">${esc(termText(d.termText))}</span>${depositGrowth(d)}</button>`).join("") || empty("Нет предложений с такими условиями")}</div>`;
+  animateResults($("#deposits-list"),prior);
+}
+function filterCount() {
+  return [state.city, state.rooms, state.reSource, state.sort].filter(Boolean)
+    .length;
 }
 
-function renderRealtyGallery() {
-  const box = $('#realty-gallery');
-  if (box) box.innerHTML = realtyGalleryHtml();
+function realtyFilterFields() {
+  const choices = (key) =>
+    [...new Set(realty.items.map((x) => String(x[key] || "")).filter(Boolean))]
+      .sort((a, b) => a.localeCompare(b, "ru", { numeric: true }))
+      .map((v) => [v, v]);
+  const field = (name, id, items, value) =>
+    `<label class="field">${name}<select id="${id}"><div class="picker-options">${options(items, value)}</div></select></label>`;
+  return `<header class="housing-filters catalog-toolbar"><h2 id="property-count" aria-live="polite"></h2><div class="catalog-fields">${field("Город", "re-city", [["", "Все города"], ...choices("city")], state.city)}${field("Комнаты", "re-rooms", [["", "Любое количество"], ...choices("rooms")], state.rooms)}${field("Площадка", "re-source", [["", "Все площадки"], ...choices("source")], state.reSource)}${field(
+      "Сортировка",
+      "re-sort",
+      [
+        ["", "Как в источнике"],
+        ["less", "Сначала дешевле"],
+        ["more", "Сначала дороже"],
+      ],
+      state.sort,
+    )}</div>${resetControl()}${displayTools("re",state.propertyView,state.realtyTrend,"История цены квартиры")}</header>`;
 }
-
-function openPhoto(index = realtyGallery.index) {
-  const dialog = $('#photo-dialog');
-  const img = $('#photo-full');
-  if (!dialog || !img || !realtyGallery.images.length) return;
-  realtyGallery.index = Math.max(0, Math.min(index, realtyGallery.images.length - 1));
-  img.src = realtyGallery.images[realtyGallery.index];
-  const count = $('#photo-count');
-  if (count) count.textContent = `${realtyGallery.index + 1} / ${realtyGallery.images.length}`;
-  renderRealtyGallery();
-  if (!dialog.open) dialog.showModal();
+function cleanTitle(s) {
+  return (s || "Квартира").replace(/м\s*2\b/g, "м²");
 }
-
-function movePhoto(delta) {
-  if (!realtyGallery.images.length) return;
-  openPhoto((realtyGallery.index + delta + realtyGallery.images.length) % realtyGallery.images.length);
+function propertyName(x) {
+  if (!finite(x.area)) return cleanTitle(x.title);
+  const rooms = String(x.rooms || "");
+  const kind = /^[1-9]\d?$/.test(rooms)
+    ? `${rooms}-комнатная квартира`
+    : /студи/i.test(rooms)
+      ? "Студия"
+      : cleanTitle(x.title).replace(/\s+\d+[,.]?\d*\s*м².*$/, "");
+  return `${visibleText(kind).replace(/[,;\s]+$/, "")}, ${fmt(x.area)} м²`;
 }
-
-function openRealty(id) {
-  const item = realtyList().find((r) => r.id === id);
-  const dialog = $('#realty-dialog');
-  const body = $('#realty-body');
-  const title = $('#realty-title');
-  const sub = $('#realty-sub');
-  if (!item || !dialog || !body) return;
-  const rooms = item.rooms === 'Студия' ? 'Студия' : item.rooms ? `${item.rooms}-комн.` : 'Квартира';
-  realtyGallery = { id: item.id, title: item.title || item.address || item.city || 'Квартира', images: (Array.isArray(item.images) && item.images.length ? item.images : (item.img ? [item.img] : [])).map(realtyHiRes), index: 0 };
-  if (title) title.textContent = item.title || rooms;
-  if (sub) sub.textContent = [item.city, item.source].filter(Boolean).join(' · ');
-  const details = [
-    ['Город', item.city],
-    ['Район', item.district],
-    ['Метро', item.metro],
-    ['Комнат', item.rooms === 'Студия' ? 'Студия' : item.rooms],
-    ['Площадь', item.area ? `${num(item.area, 1)} м²` : ''],
-    ['Этаж', realtyFloor(item.title)],
-    ['Тип', item.sub],
-    ['Продавец', sellerLabel(item.sellerType)],
-    ['Источник', item.source],
-  ].filter(([, value]) => value && value !== '—');
-  realtyGeoId = item.id;
-  body.innerHTML = `
-    <div class="realty-media">
-      <div id="realty-gallery">${realtyGalleryHtml()}</div>
-      <div id="realty-geo" class="realty-geo"><div class="geo-loading"><span class="loader"></span>Определяем адрес на карте…</div></div>
-    </div>
-    <div class="realty-info">
-      <div class="realty-price-row">
-        <div><div class="realty-price">${money(item.price)}</div>${item.priceM2 ? `<div class="muted">${money(item.priceM2)} / м²</div>` : ''}</div>
-        <span class="badge badge--blue">${esc(item.source || 'Источник')}</span>
-      </div>
-      <div class="realty-address">${esc(item.address || item.city || '')}</div>
-      <div id="realty-geo-info" class="geo-info"><div class="geo-info-empty">Определяем маршрут…</div></div>
-      ${realtyPriceHtml(item)}
-      <div class="realty-grid">${details.map(([label, value]) => `<div><span>${esc(label)}</span><b>${esc(value)}</b></div>`).join('')}</div>
-      <div class="realty-actions realty-actions--single">
-        ${item.url ? `<a class="btn btn--block" href="${esc(item.url)}" ${clickTrack('realty', item.id, item.title)} target="_blank" rel="noopener">Открыть на источнике ${icon('ext')}</a>` : ''}
-      </div>
-      <p class="realty-note">Данные из объявления на момент сбора. Цены и наличие уточняйте у источника.</p>
-    </div>`;
-  if (!dialog.open) dialog.showModal();
-  hydrateRealtyGeo(item);
-  if (item.id.startsWith('yandex:') && realtyGallery.images.length < 2) {
-    fetch(`/api/realty-photos?id=${encodeURIComponent(item.id)}`)
-      .then((res) => res.json().catch(() => ({})))
-      .then((data) => {
-        if (realtyGallery.id !== item.id || !data.images?.length) return;
-        realtyGallery.images = data.images.map(realtyHiRes);
-        realtyGallery.index = 0;
-        renderRealtyGallery();
+function propertyAddress(x) {
+  const address = visibleText(x.address);
+  return x.city && address.toLowerCase().startsWith(x.city.toLowerCase() + ",")
+    ? address
+    : [x.city, address].filter(Boolean).join(", ");
+}
+const preferredPlatforms=["Авито","Циан","Яндекс"];
+function platformPriority(source){
+  const index=preferredPlatforms.indexOf(source);
+  return index<0?preferredPlatforms.length:index;
+}
+function publicationKey(x){
+  if(x.propertyId)return "property:"+x.propertyId;
+  // Keep different flats in the same building distinct. Merge only with a shared photo and matching particulars.
+  if(x.img && x.address && /\d/.test(x.address) && x.city && finite(x.area) && x.rooms){
+    const normal=v=>String(v).toLocaleLowerCase("ru").replace(/[.,]/g," ").replace(/\s+/g," ").trim();
+    return JSON.stringify([normal(x.city),normal(x.address),String(x.rooms),Number(x.area),x.img.split("?")[0]]);
+  }
+  return "listing:"+x.id;
+}
+const publications=new Map();
+function rebuildPublications(){
+  publications.clear();
+  for(const row of realty.items){
+    const key=publicationKey(row);
+    if(!publications.has(key))publications.set(key,[]);
+    publications.get(key).push(row);
+  }
+  for(const group of publications.values())group.sort((a,b)=>platformPriority(a.source)-platformPriority(b.source));
+}
+rebuildPublications();
+function platformLinks(x){
+  const group=publications.get(publicationKey(x)) || [x];
+  const links=group.flatMap(row=>[{source:row.source,url:row.url},...(Array.isArray(row.publications)?row.publications:[])]);
+  return links.filter((item,i,list)=>item.source && safeUrl(item.url) && list.findIndex(other=>other.url===item.url)===i).sort((a,b)=>platformPriority(a.source)-platformPriority(b.source));
+}
+function platformButton(x){
+  const links=platformLinks(x);
+  return `<button type="button" class="platform-choice" data-platforms="${esc(x.id)}" aria-label="Выбрать площадку для ${display(propertyName(x))}">${providerBadge(links[0]?.source || x.source)}${links.length>1?`<span>+${links.length-1}</span>`:""}</button>`;
+}
+function platformMenu(x) {
+  const links=platformLinks(x);
+  const domains={"Авито":"avito.ru","Циан":"cian.ru","Яндекс":"realty.yandex.ru"};
+  const alternatives=preferredPlatforms.filter(source=>!links.some(item=>item.source===source));
+  const address=propertyAddress(x);
+  return `<div class="platform-menu"><h3>Публикации</h3>${links.map(item=>`<a class="platform-link" target="_blank" rel="noreferrer" href="${safeUrl(item.url)}">${providerBadge(item.source)}<span data-link-label>Открыть объявление ↗</span></a>`).join("") || "<p>Ссылка не указана</p>"}${address && alternatives.length?`<h3>Поиск по адресу</h3><p>${display(address)}</p><div class="platform-search">${alternatives.map(source=>`<a target="_blank" rel="noreferrer" href="https://yandex.ru/search/?text=${encodeURIComponent("site:"+domains[source]+" "+address+" "+fmt(x.area)+" м²")}">${display(source)} ↗</a>`).join("")}</div>`:""}</div>`;
+}
+function providerBadge(source) {
+  const logo = window.LISTING_MEDIA?.providers[source];
+  return `<span class="provider-badge">${logo ? `<img src="${esc(logo)}" width="19" height="19" alt="">` : ""}<span>${display(source)}</span></span>`;
+}
+function propertyPhoto(x) {
+  const path = safeUrl(x.img);
+  if (path)
+    return `<img class="property-photo" src="${path}" width="240" height="170" loading="lazy" decoding="async" referrerpolicy="no-referrer" alt="" onerror="const s=document.createElement('span');s.className='property-photo photo-empty';s.textContent='Фото не указано';this.replaceWith(s)">`;
+  return `<span class="property-photo photo-empty">Фото не указано</span>`;
+}
+const listingObserver =
+  typeof IntersectionObserver === "function"
+    ? new IntersectionObserver(
+        (entries) => {
+          let sequence = 0;
+          for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            const row = entry.target;
+            listingObserver.unobserve(row);
+            row.style.setProperty(
+              "--listing-delay",
+              Math.min(sequence++, 3) * 28 + "ms",
+            );
+            row.classList.remove("listing-wait");
+          }
+        },
+        { threshold: 0.025 },
+      )
+    : null;
+function prepareListing(row) {
+  const photo = row.querySelector("img.property-photo");
+  if (photo && !photo.complete) {
+    photo.classList.add("photo-pending");
+    const ready = () => photo.classList.remove("photo-pending");
+    photo.addEventListener("load", ready, { once: true });
+    photo.addEventListener("error", ready, { once: true });
+  }
+  if (listingObserver && !reduced()) {
+    row.classList.add("listing-wait");
+    listingObserver.observe(row);
+  }
+}
+function propertyPriceChart(x){
+  const current=Number(x.price),previous=Number(x.pricePrev);
+  if(!Number.isFinite(current)||current<=0)return '<small class="property-history">Цена не указана</small>';
+  if(!Number.isFinite(previous)||previous<=0){
+    return `<span class="property-history history-single"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 6v4l2.5 1.5"/></svg>В истории пока одна цена</span>`;
+  }
+  const delta=current-previous;
+  const firstY=delta>0?32:delta<0?8:20,lastY=40-firstY;
+  const label="Ранее "+money(previous)+", сейчас "+money(current);
+  return `<span class="property-history"><span class="history-heading"><b>Цена квартиры</b><span>${change(delta/previous*100)}</span></span>
+    <svg viewBox="0 0 240 40" preserveAspectRatio="none" role="img" aria-label="${esc(label)}"><path d="M5 ${firstY} L235 ${lastY}" stroke="currentColor" vector-effect="non-scaling-stroke" fill="none" stroke-width="2"/><svg x="231" y="${lastY-4}" width="8" height="8" viewBox="0 0 8 8"><circle cx="4" cy="4" r="3" fill="currentColor"/></svg><svg x="1" y="${firstY-4}" width="8" height="8" viewBox="0 0 8 8"><circle cx="4" cy="4" r="3" fill="currentColor"/></svg></svg>
+    <span class="history-values"><span><small>Ранее</small>${money(previous)}</span><span><small>Сейчас</small>${money(current)}</span></span></span>`;
+}
+function realtyRows() {
+  syncReset();
+  const prior=resultPositions($("#realty-list"));
+  document.querySelectorAll("[data-room-pick]").forEach(b=>b.setAttribute("aria-pressed",String(state.rooms===b.dataset.roomPick)));
+  const rows = Array.from(publications.values(),group=>state.reSource ? group.find(x=>x.source===state.reSource) || (platformLinks(group[0]).some(link=>link.source===state.reSource)?group[0]:null) : group[0]).filter(Boolean).filter(
+    (x) =>
+      (!state.city || x.city === state.city) &&
+      (!state.rooms || String(x.rooms) === state.rooms),
+  );
+  if (state.sort)
+    rows.sort((a, b) => (a.price - b.price) * (state.sort === "less" ? 1 : -1));
+  $("#property-count").textContent = counted(rows.length,"объявление","объявления","объявлений");
+  const host = $("#realty-list");
+  host.dataset.view=state.propertyView;
+  const list = host.querySelector(".property-list");
+  const current = new Map(
+    [...list.querySelectorAll("[data-realty]")].map((row) => [
+      row.dataset.realty,
+      row,
+    ]),
+  );
+  const visible = rows.slice(0, state.limit);
+  list.querySelector(".empty")?.remove();
+  const template = document.createElement("template");
+  visible.forEach((x, index) => {
+    let row = current.get(String(x.id));
+    if (!row) {
+      template.innerHTML = `<article class="property-row list-row" data-realty="${esc(x.id)}">${propertyPhoto(x)}<a class="prop-title property-open" href="#/realty/${encodeURIComponent(x.id)}">${esc(propertyName(x))}</a><span class="prop-address">${display(propertyAddress(x))}</span>${platformButton(x)}<strong class="prop-price">${money(x.price)}</strong></article>`;
+      row = template.content.firstElementChild;
+      prepareListing(row);
+    }
+    const comparison=row.querySelector(".property-history");
+    if(state.realtyTrend && !comparison)row.insertAdjacentHTML("beforeend",propertyPriceChart(x));
+    if(!state.realtyTrend)comparison?.remove();
+    if (list.children[index] !== row)
+      list.insertBefore(row, list.children[index] || null);
+    current.delete(String(x.id));
+  });
+  for (const row of current.values()) {
+    listingObserver?.unobserve(row);
+    row.remove();
+  }
+  if (!rows.length)
+    list.innerHTML = empty("По выбранным условиям объявлений нет");
+  const next = host.querySelector("[data-more]");
+  if (next && rows.length > state.limit)
+    next.textContent = `Показать ещё (${rows.length - state.limit})`;
+  else {
+    next?.remove();
+    host.insertAdjacentHTML("beforeend", more(rows.length));
+  }
+  animateResults(host,prior);
+}
+function showPanel(title, html) {
+  const wasOpen = dialog.open;
+  dialog.querySelector(".sheet-actions")?.remove();
+  if (!wasOpen) trigger = document.activeElement;
+  bodyPanel.scrollTop = 0;
+  $("#panel-title").textContent = visibleText(title);
+  bodyPanel.innerHTML = html;
+  if (!wasOpen) {
+    dialog.showModal();
+    animateIn(dialog);
+  }
+}
+function dockPanelActions(selector) {
+  const actions = bodyPanel.querySelector(selector);
+  actions.classList.add("sheet-actions");
+  dialog.querySelector(".sheet").append(actions);
+}
+function line(label, value) {
+  return `<div class="line"><span class="muted">${esc(label)}</span><b>${display(value)}</b></div>`;
+}
+function srcLink(href, label, action) {
+  const url = safeUrl(href);
+  return url
+    ? `<a ${action ? `class="detail-action" data-action="${action}"` : 'class="text-link"'} target="_blank" rel="noreferrer" href="${url}">${esc(label)}</a>`
+    : "";
+}
+function quoteSource(t, x) {
+  if (t === "fx") return sourceName(x.source);
+  if (t === "stock") return sourceName(x.market);
+  if (t === "metal") return "ЦБ РФ";
+  return (
+    (market.crypto.meta?.stale ? "CoinPaprika" : market.crypto.provider) +
+    (state.cryptoUnit !== "USD" ? " и ЦБ РФ" : "")
+  );
+}
+function setDetailPrice(point, h, formatted) {
+  const separator=state.asset.indexOf(":"),t=state.asset.slice(0,separator),id=state.asset.slice(separator+1),
+    x = getAsset(t, id);
+  $("#asset-value").textContent = point ? formatted : t==="metal" && page==="metals" && state.metalUnit==="oz" ? money(x.ozRub,2)+"/унц." : getValue(t,x);
+  $("#asset-change").innerHTML = point
+    ? t === "crypto"
+      ? `Закрытие ${decimalDate(point.t)}`
+      : "Цена закрытия"
+    : change(dailyPercent(t, x), "за день");
+  $("#asset-date").textContent = decimalDate(point?.t || groupStamp(t), true);
+  $("#asset-source").textContent = sourceName(
+    point ? h.source : quoteSource(t, x),
+  );
+}
+function detailFrame(section,title,identity,follow,content) {
+  return `<article class="instrument-page"><nav class="detail-crumb"><a href="${link(section)}">← ${display(nav[section])}</a></nav><header class="instrument-head"><div><div class="instrument-identity">${identity}</div><h1>${display(title)}</h1></div>${follow}</header><div class="instrument-grid">${content}</div></article>`;
+}
+function missingDetail(section) {
+  main.innerHTML=`${heading("Объект не найден")}<a data-action="primary" class="quiet" href="${link(section)}">К списку</a>`;
+}
+function detailFact(label,value) {
+  return `<div><dt>${display(label)}</dt><dd>${display(value)}</dd></div>`;
+}
+function assetDetail(key) {
+  const sep=key.indexOf(":"),t=key.slice(0,sep),id=key.slice(sep+1),x=getAsset(t,id);
+  if(!x)return missingDetail(typeRoute[t]);
+  state.asset=key;state.detailPeriod=30;
+  const h=historyFor(key,true), symbol=x.ticker||x.symbol||x.code;
+  const facts=[];
+  if(h?.source && h.source!==quoteSource(t,x))facts.push(detailFact("Источник графика",h.source));
+  if(t==="stock"){
+    if(x.market)facts.push(detailFact("Биржа",sourceName(x.market)));
+    if(finite(x.lot))facts.push(detailFact("Размер лота",fmt(x.lot)+" шт."));
+  }
+  if(t==="crypto"){
+    if(finite(x.marketCap))facts.push(detailFact("Капитализация",compactAmount(x.marketCap,"$")));
+    if(finite(x.volume))facts.push(detailFact("Оборот за сутки",compactAmount(x.volume,"$")));
+  }
+  if(t==="metal")facts.push(detailFact("Единица веса",state.metalUnit==="oz"?"Тройская унция":"Грамм"));
+  if(t==="fx" && finite(x.prev))facts.push(detailFact("Предыдущий курс",fmt(x.prev,4)+" ₽"));
+  const exchangeLink=t==="crypto" ? srcLink(x.tradeUrl,"Открыть на бирже","primary") : "";
+  const links=exchangeLink || (x.buyLinks||[]).map(l=>srcLink(l.url,l.label,"secondary")).join("");
+  const chart='<div id="detail-chart"></div>';
+  const identity=tokenFor(t,x)+(symbol?`<span>${display(symbol)}</span>`:"");
+  main.innerHTML=detailFrame(typeRoute[t],getName(t,x),identity,followControl(typeRoute[t],id,!exchangeLink),
+    `<section class="instrument-panel price-panel"><h2>Динамика цены</h2><div class="detail-quote"><strong class="readout" id="asset-value"></strong><span id="asset-change"></span></div>${chart}</section>
+    <aside class="instrument-panel"><h2>О котировке</h2><dl class="instrument-facts">${facts.join("")}<div><dt>Источник</dt><dd id="asset-source"></dd></div><div><dt>Дата данных</dt><dd><time id="asset-date"></time></dd></div></dl>${links?`<div class="instrument-links">${links}</div>`:""}</aside>`);
+  setDetailPrice();
+  const host = $("#detail-chart");
+  if (h) {
+    drawChart(host, h, state.detailPeriod, "detail");
+  } else if (host) {
+    host.innerHTML = '<p class="empty">Загружаем историю…</p>';
+    Promise.all([
+      ensureHistory(key),
+      t === "crypto" && state.cryptoUnit !== "USD" ? ensureHistory("fx:USD") : Promise.resolve(),
+    ]).then(() => {
+      if (state.asset !== key || !host.isConnected) return;
+      const loaded = historyFor(key, true);
+      if (loaded) drawChart(host, loaded, state.detailPeriod, "detail");
+      else host.innerHTML = '<p class="empty">История пока недоступна</p>';
+    });
+  }
+}
+const metroRegions=[
+  {
+    "cities": [
+      "Санкт-Петербург",
+      "Юкки",
+      "Ольгино"
+    ],
+    "lines": [
+      [
+        "1 · Кировско-Выборгская",
+        "#d63338",
+        "Академическая|Гражданский проспект|Площадь Мужества|Лесная|Площадь Ленина|Пушкинская|Технологический институт|Нарвская|Ленинский проспект|Проспект Ветеранов|Чернышевская"
+      ],
+      [
+        "2 · Московско-Петроградская",
+        "#0075bd",
+        "Парнас|Проспект Просвещения|Озерки|Петроградская|Сенная площадь|Технологический институт|Электросила|Звёздная|Черная речка|Купчино"
+      ],
+      [
+        "3 · Невско-Василеостровская",
+        "#15924b",
+        "Беговая|Гостиный двор|Василеостровская|Приморская|Елизаровская|Рыбацкое"
+      ],
+      [
+        "4 · Лахтинско-Правобережная",
+        "#e77819",
+        "Ладожская|Проспект Большевиков|Улица Дыбенко"
+      ],
+      [
+        "5 · Фрунзенско-Приморская",
+        "#864292",
+        "Комендантский проспект|Крестовский остров|Старая Деревня|Чкаловская|Садовая|Звенигородская|Обводный канал|Проспект Славы|Шушары"
+      ]
+    ]
+  },
+  {
+    "cities": [
+      "Москва",
+      "Балашиха",
+      "Путилково",
+      "Бутово",
+      "Химки"
+    ],
+    "lines": [
+      [
+        "1 · Сокольническая",
+        "#d93039",
+        "Бульвар Рокоссовского"
+      ],
+      [
+        "3 · Арбатско-Покровская",
+        "#0876ba",
+        "Митино"
+      ],
+      [
+        "4 · Филёвская",
+        "#41aad8",
+        "Фили"
+      ],
+      [
+        "7 · Таганско-Краснопресненская",
+        "#8d489c",
+        "Планерная|Кузьминки"
+      ],
+      [
+        "16 · Троицкая",
+        "#20745c",
+        "Университет Дружбы Народов"
+      ],
+      [
+        "МЦД-2 · Курско-Рижский",
+        "#ce467d",
+        "Бутово"
+      ],
+      [
+        "МЦД-3 · Ленинградско-Казанский",
+        "#dc6838",
+        "Молжаниново|Левобережная"
+      ],
+      [
+        "МЦД-4 · Калужско-Нижегородский",
+        "#37a75f",
+        "Ольгино|Поклонная"
+      ]
+    ]
+  },
+  {
+    "cities": [
+      "Екатеринбург",
+      "Арамиль",
+      "Исток",
+      "Большой Исток",
+      "Шабровский",
+      "посёлок Совхозный"
+    ],
+    "lines": [
+      [
+        "Линия 1",
+        "#168958",
+        "Ботаническая|Чкаловская|Геологическая"
+      ]
+    ]
+  },
+  {
+    "cities": [
+      "Казань",
+      "Усады",
+      "деревня Куюки",
+      "Сокуры",
+      "СНТ Татарстан",
+      "Осиново"
+    ],
+    "lines": [
+      [
+        "1 · Центральная",
+        "#168958",
+        "Дубравная|Проспект Победы|Площадь Тукая|Козья слобода"
+      ]
+    ]
+  },
+  {
+    "cities": [
+      "Новосибирск",
+      "Каменка"
+    ],
+    "lines": [
+      [
+        "2 · Дзержинская",
+        "#208950",
+        "Золотая Нива|Берёзовая Роща"
+      ]
+    ]
+  }
+];
+function metroCaption(x){
+  if(!x.metro)return "";
+  const normal=s=>s.toLocaleLowerCase("ru").replace(/ё/g,"е");
+  const area=metroRegions.find(region=>region.cities.includes(x.city));
+  const lines=area?.lines.filter(([, ,stations])=>stations.split("|").some(station=>normal(station)===normal(x.metro)))||[];
+  const description=lines.map(([label,color])=>{
+    const [number,name]=label.split(" · ");
+    return name
+      ? `<small><span class="metro-number" style="--line-color:${color}">${esc(number)}</span>${esc(name)}</small>`
+      : `<small class="metro-line-name" style="--line-color:${color}">${esc(label)}</small>`;
+  }).join("");
+  return `<span class="metro-station"><b>${esc(x.metro)}</b>${description}</span>`;
+}
+const listingMapTiles = [];
+const listingMaps = {};
+const mapCredit='<a href="https://openfreemap.org/" target="_blank" rel="noopener">OpenFreeMap</a>, <a href="https://openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a>, <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a>';
+// WGS84 reference points for the settlements in this catalogue, from GeoNames (CC BY 4.0).
+const listingCityCenters={"Санкт-Петербург":[59.93863,30.31413],"Москва":[55.75204,37.61781],"Челябинск":[55.1611,61.42877],"Уфа":[54.74306,55.96779],"Шабровский":[56.63597,60.58065],"Российский":[45.11519,39.03733],"Исток":[56.777,60.8825],"Ростов-на-Дону":[47.21997,39.70769],"Сокуры":[55.61847,49.39946],"Бутово":[55.54355,37.58786],"Балашиха":[55.79479,37.94794],"Химки":[55.9001,37.42848],"Путилково":[55.86273,37.38832],"Екатеринбург":[56.85733,60.61529],"деревня Куюки":[55.71718,49.35502],"Большой Исток":[56.7195,60.7833],"Пушкино":[55.09462,73.47143],"Арамиль":[56.6977,60.8369],"Усады":[55.68147,49.22073],"Юкки":[60.11024,30.28503],"Осиново":[55.8809,48.881],"посёлок Совхозный":[56.76374,60.54938],"Казань":[55.78874,49.12214],"Краснообск":[54.9198,82.9909]};
+function centerJourney(x,point){
+  const kazanDistrict=x.city==="СНТ Татарстан" && (x.address||"").includes("городской округ Казань");
+  const center=listingCityCenters[kazanDistrict?"Казань":x.city];
+  if(!point?.exact || !center)return "";
+  const rad=Math.PI/180;
+  const a=Math.sin((center[0]-point.lat)*rad/2)**2
+    + Math.cos(point.lat*rad)*Math.cos(center[0]*rad)*Math.sin((center[1]-point.lon)*rad/2)**2;
+  const km=12742*Math.asin(Math.sqrt(Math.min(1,a)));
+  const walk=km<1.5;
+  // Walking allows for the street layout. Transit uses the catalogue estimate including access time.
+  const minutes=walk?Math.max(1,Math.round(km*1.25/4.5*60)):Math.max(5,Math.round((8+km/18*60)/5)*5);
+  const distance=km<0.1?"менее 0,1 км":fmt(km,1)+" км";
+  const trip=new URLSearchParams({rtext:point.lat+","+point.lon+"~"+center.join(","),rtt:walk?"pd":"mt"});
+  return `<section class="center-journey" aria-label="Путь до центра"><header><h3>${kazanDistrict?"До центра Казани":"До центра"}</h3>${srcLink("https://yandex.ru/maps/?"+trip,"Маршрут до центра ↗")}</header>
+    <dl><div><dt>По прямой</dt><dd>${distance}</dd></div><div><dt>${walk?"Пешком":"Общественным транспортом"}</dt><dd>≈ ${minutes} мин</dd></div></dl>
+    <small>Время ориентировочное. Центр по данным <a href="https://www.geonames.org/" target="_blank" rel="noreferrer">GeoNames</a>.</small>
+  </section>`;
+}
+function propertyLocation(x,address,query,map){
+  const area=listingMaps[x.id];
+  const params=new URLSearchParams({lang:"ru_RU",l:"map"});
+  if(area){
+    const center=`${area.lon},${area.lat}`;
+    params.set("ll",center);
+    params.set("z",area.exact?"16":"12");
+    if(area.exact)params.set("pt",center+",pm2gnm");
+  }else{
+    params.set("text",query);
+  }
+  const routeEnd=area?.exact?`${area.lat},${area.lon}`:query;
+  const route="https://yandex.ru/maps/?rtext=~"+encodeURIComponent(routeEnd)+"&rtt=mt";
+  const widget="https://yandex.ru/map-widget/v1/?"+params.toString();
+  const preview=area?`<div class="location-preview"><img src="${listingMapTiles[area.tile]}" alt="${display("Карта района, "+address)}" width="540" height="270">${area.exact?'<span class="location-pin" aria-hidden="true"></span>':""}<small class="map-attribution">${mapCredit}</small></div>`:"";
+  return `<section class="listing-location" aria-labelledby="location-heading"><header><h2 id="location-heading" tabindex="-1">Расположение</h2>${srcLink(route,"Маршрут ↗")}</header>
+    <p>${display(address)}${area&&!area.exact?" <small>Примерное расположение</small>":""}</p>
+    <div class="location-map" id="listing-map" data-map-id="${esc(x.id)}" data-widget="${esc(widget)}" data-map-title="${display(address)}">${preview}</div>
+    <div class="location-links">${srcLink(map,"Открыть в Яндекс Картах ↗")}${area?'<button type="button" class="location-switch" aria-controls="listing-map" data-map-switch>Сохранённая схема</button>':""}</div>
+  </section>`;
+}
+let savedListingMap=null;
+function closeSavedMap(){
+  if(!savedListingMap)return;
+  const container=savedListingMap.getContainer();
+  savedListingMap.remove();
+  savedListingMap=null;
+  container.remove();
+}
+function showSavedMap(host){
+  const area=listingMaps[host.dataset.mapId];
+  const preview=host.querySelector(".location-preview");
+  if(!area||!preview||!window.L)return;
+  const layer=document.createElement("div");
+  layer.className="listing-live-map";
+  layer.setAttribute("aria-label","Сохранённая карта района, "+host.dataset.mapTitle);
+  preview.append(layer);
+  const map=L.map(layer,{zoomControl:false,scrollWheelZoom:false,zoomSnap:.25,maxBoundsViscosity:1,maxZoom:19});
+  savedListingMap=map;
+  const center=L.latLng(area.lat,area.lon),pixel=map.project(center,15);
+  const bounds=L.latLngBounds(map.unproject(pixel.subtract([310,155]),15),map.unproject(pixel.add([310,155]),15));
+  map.setMaxBounds(bounds);
+  function fitSavedArea(){
+    const minimum=Math.min(map.getMaxZoom(),map.getBoundsZoom(bounds,true));
+    const previous=map.getZoom();
+    const atMinimum=previous==null || previous<=map.getMinZoom();
+    const target=atMinimum?center:map.getCenter();
+    map.setMinZoom(minimum).setView(target,atMinimum?minimum:Math.max(minimum,previous),{animate:false});
+    map.panInsideBounds(bounds,{animate:false});
+  }
+  fitSavedArea();
+  map.on("resize",fitSavedArea);
+  L.imageOverlay(listingMapTiles[area.tile],bounds,{attribution:mapCredit}).addTo(map);
+  if(area.exact)L.marker(center,{icon:L.divIcon({className:"listing-marker",html:'<span class="location-pin"></span>',iconSize:[24,24],iconAnchor:[12,24]}),title:host.dataset.mapTitle,alt:host.dataset.mapTitle}).addTo(map);
+  map.attributionControl.setPrefix(false);
+  L.control.zoom({position:"topright",zoomInTitle:"Приблизить",zoomOutTitle:"Отдалить"}).addTo(map);
+}
+function setListingMap(host,live){
+  closeSavedMap();
+  const preview=host.querySelector(".location-preview");
+  const frame=host.querySelector("iframe");
+  if(preview)preview.hidden=live;
+  if(live&&!frame){
+    const widget=document.createElement("iframe");
+    widget.title="Яндекс Карты, "+host.dataset.mapTitle;
+    widget.loading="lazy";
+    widget.referrerPolicy="strict-origin-when-cross-origin";
+    widget.allowFullscreen=true;
+    widget.src=host.dataset.widget;
+    host.append(widget);
+  }else if(!live&&frame){
+    frame.remove();
+  }
+  if(!live)showSavedMap(host);
+  const toggle=host.parentElement.querySelector("[data-map-switch]");
+  if(toggle)toggle.textContent=live?"Сохранённая схема":"Интерактивная карта";
+}
+main.addEventListener("click",event=>{
+  if(event.target.closest("[data-map-switch]")){
+    const host=main.querySelector(".location-map");
+    setListingMap(host,!host.querySelector("iframe"));
+  }
+});
+window.addEventListener("offline",()=>{
+  const host=main.querySelector(".location-map:has(.location-preview)");
+  if(host)setListingMap(host,false);
+});
+const listingGalleryPhotos = {};
+function mountListingGallery(x){
+  const gallery=main.querySelector(".property-gallery");
+  const stage=gallery.querySelector(".gallery-stage");
+  const controls=gallery.querySelector(".gallery-controls");
+  const saved=window.LISTING_MEDIA?.photos?.[x.id];
+  const known=listingGalleryPhotos[x.id];
+  const sourcePhotos=Array.isArray(x.images)?x.images.filter(url=>typeof url==="string" && safeUrl(url)):[];
+  const photos=known?.length
+    ? known.map(item=>item.catalog && !item.preview?{...item,preview:saved}:item)
+    : Array.from(new Set([x.img,...sourcePhotos])).map(url=>({url,preview:url===x.img?saved:null}));
+  const slides=photos.filter(item=>item.preview || (navigator.onLine && safeUrl(item.url)));
+  if(!slides.length && saved)slides.push({preview:saved});
+  let index=0,request=0;
+  function showPhoto(next){
+    const ticket=++request;
+    index=next;
+    const slide=slides[index];
+    const label=slides.length>1?"Фото "+(index+1)+" из "+slides.length:"Фото из объявления";
+    if(slides.length>1)controls.querySelector(".gallery-index").textContent=(index+1)+" из "+slides.length;
+    const placeholder=text=>{
+      const note=document.createElement("span");
+      note.className="gallery-message";
+      note.textContent=text;
+      stage.replaceChildren(note);
+      stage.removeAttribute("aria-busy");
+    };
+    if(!slide){placeholder("Фотография не указана");return}
+    stage.setAttribute("aria-busy","true");
+    const picture=new Image();
+    picture.alt=label;
+    picture.className="detail-photo";
+    picture.referrerPolicy="no-referrer";
+    picture.decoding="async";
+    picture.onload=()=>{
+      if(ticket!==request||!gallery.isConnected)return;
+      picture.style.setProperty("--photo-ratio",picture.naturalWidth/picture.naturalHeight);
+      stage.replaceChildren(picture);
+      stage.removeAttribute("aria-busy");
+    };
+    const source=(slide.full || !navigator.onLine || !slide.url)?slide.preview:slide.url;
+    picture.onerror=()=>{
+      if(ticket!==request||!gallery.isConnected)return;
+      if(slide.preview && picture.src!==slide.preview){picture.src=slide.preview;return}
+      placeholder("Фото недоступно");
+    };
+    picture.src=source;
+  }
+  showPhoto(0);
+  let controlsBound = false;
+  function enableGalleryControls() {
+    if (slides.length < 2) return;
+    controls.hidden = false;
+    controls.querySelector(".gallery-index").textContent = (index + 1) + " из " + slides.length;
+    if (controlsBound) return;
+    controlsBound = true;
+    gallery.tabIndex = 0;
+    gallery.setAttribute("aria-roledescription", "галерея");
+    const move = step => showPhoto((index + step + slides.length) % slides.length);
+    controls.querySelector(".gallery-prev").onclick = () => move(-1);
+    controls.querySelector(".gallery-next").onclick = () => move(1);
+    gallery.addEventListener("keydown", event => {
+      if (event.altKey || event.metaKey || event.ctrlKey) return;
+      const steps = { ArrowLeft: -1, ArrowRight: 1 };
+      if (!(event.key in steps)) return;
+      event.preventDefault();
+      move(steps[event.key]);
+    });
+    let start = null;
+    stage.addEventListener("pointerdown", event => {
+      if (event.pointerType === "mouse" || !event.isPrimary) return;
+      start = { id: event.pointerId, x: event.clientX, y: event.clientY };
+      stage.setPointerCapture(event.pointerId);
+    });
+    stage.addEventListener("pointercancel", () => { start = null; });
+    stage.addEventListener("pointerup", event => {
+      if (start?.id !== event.pointerId) return;
+      const dx = event.clientX - start.x, dy = event.clientY - start.y;
+      start = null;
+      if (Math.abs(dx) >= 40 && Math.abs(dx) > Math.abs(dy) * 1.3) move(dx < 0 ? 1 : -1);
+    });
+  }
+  enableGalleryControls();
+  if (!listingGalleryPhotos[x.id]) {
+    fetch(`/api/realty-photos?id=${encodeURIComponent(x.id)}`, { cache: "no-store" })
+      .then(r => r.ok ? r.json() : null)
+      .then(data => {
+        const urls = (data?.images || []).filter(u => typeof u === "string" && safeUrl(u));
+        if (!urls.length) return;
+        listingGalleryPhotos[x.id] = urls.map(url => ({ url, preview: null }));
+        if (!gallery.isConnected) return;
+        const existing = new Set(slides.map(s => s.url).filter(Boolean));
+        let added = false;
+        for (const url of urls) {
+          if (!existing.has(url)) {
+            slides.push({ url, preview: null });
+            existing.add(url);
+            added = true;
+          }
+        }
+        if (added) enableGalleryControls();
       })
       .catch(() => {});
   }
 }
-
-/* ------------------------------------------------------------------ pages: portfolio */
-function portfolioPage() {
-  if (!S.market) return loadingView('portfolio');
-  const v = valuation();
-  if (!v.rows.length) {
-    return `${sourceWarning()}
-    <div class="page-head"><div><h1>Портфель</h1></div>
-      <div class="head-meta"><button class="btn" data-action="open-add">${icon('plus')} Добавить позицию</button><button class="btn btn--ghost" data-action="demo">Демо-портфель</button></div></div>
-    <div class="card empty-card">
-      <h3>Пока пусто</h3>
-      <p>Добавьте актив вручную или загрузите демонстрационный портфель, чтобы увидеть расчёт стоимости, прибыли, долей и XIRR.</p>
-      <div class="empty-actions"><button class="btn" data-action="open-add">Добавить позицию</button><button class="btn btn--ghost" data-action="demo">Загрузить демо</button></div>
-    </div>`;
-  }
-
-  const legend = [];
-  if (v.rows.length > 7) {
-    const rest = v.rows.slice(6);
-    legend.push(...v.rows.slice(0, 6));
-    legend.push({ name: 'Другие активы', cur: rest.reduce((s, r) => s + r.cur, 0), other: true });
-  } else legend.push(...v.rows);
-
-  let acc = 0;
-  const stops = legend.map((r, i) => {
-    const from = (acc / (v.value || 1)) * 100;
-    acc += r.cur;
-    const to = (acc / (v.value || 1)) * 100;
-    return `${PALETTE[i % PALETTE.length]} ${from.toFixed(2)}% ${to.toFixed(2)}%`;
-  }).join(', ');
-
-  return `${sourceWarning()}
-  <div class="page-head">
-    <div><h1>Портфель</h1></div>
-    <div class="head-meta">
-      <button class="btn" data-action="open-add">${icon('plus')} Добавить</button>
-      <button class="btn btn--ghost btn--sm" data-action="demo">Демо</button>
-      <button class="btn btn--ghost btn--sm" data-action="clear">Очистить</button>
+function realtyDetail(id){
+  const x=realty.items.find(x=>String(x.id)===id);
+  if(!x)return missingDetail("realty");
+  const address=propertyAddress(x), specific=/[а-яa-z]{3}/i.test(x.address||"") && x.address.trim()!==x.city;
+  const region=({"yandex:3937582230662276034":"Новосибирская область","yandex:6493469991093358976":"Омская область"})[x.id];
+  const query=[specific?address:x.city||address,region,"Россия"].filter(Boolean).join(", ");
+  const map="https://yandex.ru/maps/?text="+encodeURIComponent(query);
+  const listingLink=srcLink(platformLinks(x)[0]?.url,"Открыть объявление","primary");
+  const floor=[x.title,x.sub].join(" ").match(/(\d+)\s*\/\s*(\d+)\s*эт/i);
+  const seller=({owner:"Собственник",agency:"Агентство"})[x.sellerType];
+  const description=(x.sub||"").trim();
+  const deal=/^(прямая продажа|встречная покупка)$/i.test(description);
+  const kind=/^(Вторичка|Новостройка)$/i.test(description);
+  const metrics=[
+    ["Площадь",finite(x.area)?fmt(x.area)+" м²":""],["Комнаты",x.rooms],["Этаж",floor?floor[1]+" из "+floor[2]:""]
+  ].filter(([,value])=>value);
+  const facts=[
+    ["Город",x.city],["Район",x.district],[deal?"Сделка":"Тип жилья",deal||kind?description:""],
+    ["Продавец",[seller,x.sellerName].filter(Boolean).join(", ")],["Источник",x.source]
+  ].filter(([,value])=>value);
+  const more=description&&!kind&&!deal&&description!==x.title?`<p class="listing-description">${display(description)}</p>`:"";
+  const follow=x.city?followControl("realty",x.city):"";
+  main.innerHTML=`<article class="instrument-page listing-page">
+    <nav class="listing-nav"><a href="${link("realty")}">← Недвижимость</a>${follow}</nav>
+    <div class="listing-hero">
+      <header class="listing-heading"><h1>${display(propertyName(x))}</h1><p>${display(address)}</p>
+        ${x.metro?`<div class="listing-transit"><span>Метро</span>${metroCaption(x)}</div>`:""}</header>
+      <figure class="property-gallery" aria-label="Фотографии квартиры"><div class="gallery-stage"></div><figcaption class="gallery-controls" hidden>
+      <button type="button" class="gallery-prev" aria-label="Предыдущее фото"><i aria-hidden="true"></i></button><span class="gallery-index" aria-live="polite" aria-atomic="true"></span><button type="button" class="gallery-next" aria-label="Следующее фото"><i aria-hidden="true"></i></button>
+    </figcaption></figure>
+      <section class="property-summary" aria-label="Стоимость квартиры">
+        <h2>${finite(x.price)?money(x.price):"Цена не указана"}</h2>${finite(x.priceM2)?`<p class="listing-unit">${money(x.priceM2)} за м²</p>`:""}
+        ${metrics.length?`<dl class="listing-metrics">${metrics.map(([label,value])=>detailFact(label,value)).join("")}</dl>`:""}
+        ${listingLink?`<div class="instrument-links">${listingLink}</div>`:""}
+        <div class="listing-publication">${propertyPriceChart(x)}${platformButton(x)}</div>
+      </section>
     </div>
-  </div>
-
-  <div class="summary">
-    <div class="card card--accent">
-      <div class="label">Стоимость портфеля</div>
-      <div class="value">${money(v.value)}</div>
-      <div class="hint">За сутки <span class="${v.changeDay >= 0 ? 'up' : 'down'}">${v.changeDay >= 0 ? '+' : ''}${money(v.changeDay)} (${pct(v.changePct)})</span></div>
-    </div>
-    <div class="card">
-      <div class="label">Вложено</div>
-      <div class="value">${money(v.invested)}</div>
-      <div class="hint">${v.rows.length} позиции · ${new Set(v.rows.map((r) => r.p.kind)).size} класса</div>
-    </div>
-    <div class="card">
-      <div class="label">Прибыль</div>
-      <div class="value ${v.pnl >= 0 ? 'up' : 'down'}">${v.pnl >= 0 ? '+' : ''}${money(v.pnl)}</div>
-      <div class="hint"><span class="${v.pnl >= 0 ? 'up' : 'down'}">${pct(v.pnlPct)}</span> к вложенному</div>
-    </div>
-    <div class="card">
-      <div class="label">Доходность XIRR</div>
-      <div class="value">${v.irr == null ? '—' : pct(v.irr * 100)}</div>
-      <div class="hint">${v.depositIncome ? `проценты по вкладам: ${money(v.depositIncome)}` : 'годовых, по денежным потокам'}</div>
-    </div>
-  </div>
-
-  <div class="portfolio-grid">
-    <div class="card alloc">
-      <div class="rail-title"><h3>Структура</h3><span class="pill pill--mint">${v.rows.length} поз.</span></div>
-      <div class="donut-wrap">
-        <div class="donut" style="background:conic-gradient(${stops || '#eef4f3 0 100%'})"></div>
-        <div class="donut-center"><b>${money(v.value)}</b><span>всего</span></div>
-      </div>
-      <div class="legend">
-        ${legend.map((r, i) => `<div class="legend-row"><span class="sw" style="background:${PALETTE[i % PALETTE.length]}"></span><span class="lname">${esc(r.name)}</span><span class="lval">${money(r.cur)}</span><span class="lshare">${num((r.cur / (v.value || 1)) * 100, 1)}%</span></div>`).join('')}
-      </div>
-    </div>
-
-    <div class="card table-card" style="padding:0">
-      <div class="pos-row pos-row--head">
-        <div>Актив</div><div class="num">Стоимость</div><div class="num">Вложено</div><div class="num">Прибыль</div><div class="num">Доля</div><div></div>
-      </div>
-      <div class="pos-list">
-        ${v.rows.map((r, i) => {
-          const badgeCls = r.p.kind === 'crypto' ? '' : r.p.kind === 'metal' ? 'coin--gold' : 'coin--silver';
-          const title = r.p.kind === 'deposit' ? `${r.name} · ${r.p.bank || ''}` : r.name;
-          return `<div class="pos-row">
-            <div class="pos-asset">
-              <span class="coin ${badgeCls}">${esc((r.iconText || '?').slice(0, 4))}</span>
-              <span class="txt"><b>${r.url ? `<a href="${esc(r.url)}" ${clickTrack('realty', r.id, r.title)} target="_blank" rel="noopener">${esc(title)}</a>` : esc(title)}</b><small>${r.sub}</small></span>
-            </div>
-            <div class="cell num"><span class="lbl">Стоимость</span>${money(r.cur)}</div>
-            <div class="cell num"><span class="lbl">Вложено</span>${money(r.cost)}</div>
-            <div class="cell num"><span class="lbl">Прибыль</span><span class="${r.pnl >= 0 ? 'up' : 'down'}">${r.pnl >= 0 ? '+' : ''}${money(r.pnl)}<br><small>${pct(r.pnlPct)}</small></span></div>
-            <div class="cell num"><span class="lbl">Доля</span>${num((r.cur / (v.value || 1)) * 100, 1)}%</div>
-            <div class="pos-actions"><button class="icon-btn" data-del="${esc(r.p.id)}" title="Удалить позицию" aria-label="Удалить позицию">${icon('trash')}</button></div>
-          </div>`;
-        }).join('')}
-      </div>
-    </div>
-  </div>
-  <p class="muted" style="font-size:10.5px;margin-top:12px">Налог по вкладам считается по текущей ключевой ставке${keyRateValue() ? ` (${num(keyRateValue(), 2)}%)` : ''} на весь срок; фактические суммы могут отличаться. Портфель хранится в localStorage браузера; при запросе к AI отправляется только сводка по позициям и рыночным данным.</p>`;
-}
-
-/* ------------------------------------------------------------------ pages: search */
-const SEARCH_ALIASES = {
-  'биткоин': 'btc bitcoin', 'биткойн': 'btc bitcoin', 'бтс': 'btc',
-  'эфир': 'eth ethereum', 'эфириум': 'eth ethereum',
-  'солана': 'sol solana', 'додж': 'doge dogecoin', 'догикоин': 'doge dogecoin',
-  'сбер': 'sber сбербанк', 'сбербанк': 'sber', 'газпром': 'gazp газпром',
-  'лукойл': 'lkoh лукойл', 'яндекс': 'ydex яндекс', 'норникель': 'gmkn',
-  'доллар': 'usd доллар', 'бакс': 'usd доллар', 'евро': 'eur евро',
-  'юань': 'cny юань', 'фунт': 'gbp фунт', 'иена': 'jpy иена',
-  'тенге': 'kzt тенге', 'лира': 'try лира', 'дирхам': 'aed дирхам',
-  'золото': 'xau золото', 'серебро': 'xag серебро', 'платина': 'xpt платина',
-  'палладий': 'xpd палладий',
-};
-
-function normText(value) {
-  return String(value || '').toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9]+/g, ' ').trim();
-}
-
-function isSubsequence(needle, haystack) {
-  let index = 0;
-  for (const char of haystack) {
-    if (char === needle[index]) index += 1;
-    if (index === needle.length) return true;
-  }
-  return false;
-}
-
-function highlightText(value, tokens) {
-  const safe = esc(String(value ?? ''));
-  if (!tokens || !tokens.length) return safe;
-  let html = safe;
-  for (const token of tokens) {
-    if (token.length < 2) continue;
-    const pattern = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    html = html.replace(new RegExp(`(${pattern})`, 'gi'), '<mark>$1</mark>');
-  }
-  return html;
-}
-
-function searchScore(tokens, fields, fuzzy = true) {
-  const texts = fields.map(normText).filter(Boolean);
-  if (!texts.length) return 0;
-  let total = 0;
-  for (const token of tokens) {
-    let best = 0;
-    for (const text of texts) {
-      if (text === token) best = Math.max(best, 60);
-      else if (text.split(' ').includes(token)) best = Math.max(best, 50);
-      else if (text.startsWith(token)) best = Math.max(best, 45);
-      else if (text.split(' ').some((word) => word.startsWith(token))) best = Math.max(best, 40);
-      else if (text.includes(token)) best = Math.max(best, 30);
-      else if (fuzzy && token.length >= 3 && isSubsequence(token, text)) best = Math.max(best, 15);
-    }
-    if (!best) return 0;
-    total += best;
-  }
-  return total;
-}
-
-function searchIcon(letter, logo) {
-  return `<span class="coin coin--logo">${esc(String(letter || '?').slice(0, 4))}${logo ? `<img src="${esc(logo)}" alt="" loading="lazy" referrerpolicy="no-referrer" onload="this.classList.add('is-loaded')" onerror="this.remove()">` : ''}</span>`;
-}
-
-function searchPage(params) {
-  const q = (params.get('q') || '').trim();
-  $('#search-input').value = q;
-  if (!q) return `<div class="page-head"><div><h1>Поиск</h1></div></div>`;
-  const needle = normText(q);
-  const tokens = needle.split(' ').filter(Boolean);
-  const alias = SEARCH_ALIASES[needle] || '';
-  const aliasTokens = alias ? alias.split(' ') : [];
-  const assets = [];
-  const flats = [];
-
-  const push = (score, entry, target) => { if (score > 0) target.push({ ...entry, score }); };
-
-  cryptoList().forEach((c) => {
-    let score = searchScore(tokens, [c.symbol, c.name]);
-    if (!score && aliasTokens.length) score = searchScore(aliasTokens, [c.symbol, c.name]) * 0.8;
-    push(score, { type: 'Криптовалюта', name: c.name, sub: c.symbol, value: money(rub(c.price)), chg: c.change24h,
-      icon: cryptoIcon(c), chart: `crypto:${c.id}`, href: '#/crypto', url: c.tradeUrl }, assets);
-  });
-  (S.market?.stocks?.items || []).forEach((s) => {
-    let score = searchScore(tokens, [s.ticker, s.name]);
-    if (!score && aliasTokens.length) score = searchScore(aliasTokens, [s.ticker, s.name]) * 0.8;
-    push(score, { type: 'Акция', name: s.name, sub: s.ticker, value: stockMoney(s), chg: s.change24h,
-      icon: stockIcon(s), chart: `stock:${s.ticker}`, href: '#/stocks' }, assets);
-  });
-  metalList().forEach((m) => {
-    let score = searchScore(tokens, [m.code, m.name]);
-    if (!score && aliasTokens.length) score = searchScore(aliasTokens, [m.code, m.name]) * 0.8;
-    push(score, { type: 'Драгметалл', name: m.name, sub: m.code, value: money(m.price) + '/г', chg: m.change24h,
-      icon: coin(m.code), chart: `metal:${m.code}`, href: '#/metals' }, assets);
-  });
-  (S.market?.fx?.items || []).forEach((f) => {
-    let score = searchScore(tokens, [f.code, f.name || '']);
-    if (!score && aliasTokens.length) score = searchScore(aliasTokens, [f.code, f.name || '']) * 0.8;
-    push(score, { type: 'Валюта', name: f.name || f.code, sub: f.code, value: num(f.value, 3) + ' ₽', chg: f.change24h,
-      icon: coin(f.code), chart: `fx:${f.code}`, href: '#/fx' }, assets);
-  });
-  depositList().forEach((d) => {
-    let score = searchScore(tokens, [d.bank, d.name]);
-    if (!score && aliasTokens.length) score = searchScore(aliasTokens, [d.bank, d.name]) * 0.8;
-    push(score, { type: 'Вклад', name: d.name, sub: `${d.bank}${d.termDays ? ' · ' + d.termDays + ' дн.' : ''}`,
-      value: num(d.rate, 2) + '%', chg: null, icon: searchIcon((d.bank || 'Б')[0], d.logo),
-      depositId: d.id, href: '#/deposits', url: d.url }, assets);
-  });
-  (S.cards?.items || []).forEach((item) => {
-    let score = searchScore(tokens, [item.bank, item.name, item.benefit, ...(item.perks || [])]);
-    if (!score && aliasTokens.length) score = searchScore(aliasTokens, [item.bank, item.name]) * 0.8;
-    push(score, { type: CARD_TYPES[item.type]?.label || 'Банковский продукт',
-      name: `${item.bank} · ${item.name}`, sub: item.benefit,
-      value: money(item.payout), chg: null, icon: searchIcon((item.bank || 'Б')[0], item.logo),
-      productId: item.id, href: '#/cards', url: item.url }, assets);
-  });
-  realtyList().forEach((r) => {
-    const score = searchScore(tokens, [r.title, r.address, r.district, r.metro, r.city], false);
-    if (score > 0) flats.push({ ...r, score });
-  });
-
-  assets.sort((a, b) => b.score - a.score);
-  flats.sort((a, b) => b.score - a.score);
-  const shownAssets = assets.slice(0, 40);
-  const shownFlats = flats.slice(0, 24);
-  const total = assets.length + flats.length;
-
-  const rows = shownAssets.map((f) => {
-    const clickable = f.chart ? ` data-chart="${esc(f.chart)}" tabindex="0" role="button"` : f.depositId ? ` data-deposit="${esc(f.depositId)}" tabindex="0" role="button"` : f.productId ? ` data-product="${esc(f.productId)}" tabindex="0" role="button"` : '';
-    return `<div class="pos-row"${clickable} style="grid-template-columns:minmax(0,1.8fr) minmax(0,1fr) minmax(0,.8fr) 36px">
-      <div class="pos-asset">${f.icon}<span class="txt"><b>${esc(f.name)}</b><small>${esc(f.type)} · ${esc(f.sub)}</small></span></div>
-      <div class="cell num">${f.value}</div>
-      <div class="cell num">${chg(f.chg)}</div>
-      <div class="pos-actions">${f.url ? ext(f.url, 'Открыть источник') : `<a class="chev-link" href="${esc(f.href)}">${icon('chev')}</a>`}</div>
-    </div>`;
-  }).join('');
-
-  return `${sourceWarning()}
-  <div class="page-head"><div><h1>Результаты: «${esc(q)}»</h1>${total ? `<p class="muted" style="font-size:12px;margin-top:4px">Найдено ${total}${total > shownAssets.length + shownFlats.length ? `, показаны первые ${shownAssets.length + shownFlats.length}` : ''}</p>` : ''}</div></div>
-  ${shownAssets.length ? `<div class="card table-card">
-    <div class="pos-row pos-row--head"><div>Инструмент</div><div class="num">Цена</div><div class="num">Изменение</div><div></div></div>
-    <div class="pos-list">${rows}</div>
-  </div>` : ''}
-  ${shownFlats.length ? `<div class="search-block-title">Недвижимость · ${flats.length}</div>
-  <div class="re-grid">${shownFlats.map((r) => realtyCardHtml(r, tokens)).join('')}</div>` : ''}
-  ${!total ? `<div class="card table-card"><div class="empty-state">Ничего не найдено. Попробуйте другой запрос.</div></div>` : ''}`;
-}
-
-/* ------------------------------------------------------------------ push */
-function urlBase64ToUint8Array(value) {
-  const padding = '='.repeat((4 - (value.length % 4)) % 4);
-  const base64 = (value + padding).replace(/-/g, '+').replace(/_/g, '/');
-  const raw = atob(base64);
-  return Uint8Array.from([...raw].map((char) => char.charCodeAt(0)));
-}
-
-function updateBellState(enabled) {
-  const bell = document.querySelector('[data-action="bell"]');
-  if (bell) bell.classList.toggle('has-dot', Boolean(enabled));
-}
-
-async function currentPushSubscription() {
-  if (!('serviceWorker' in navigator)) return null;
-  try {
-    const registration = await navigator.serviceWorker.getRegistration();
-    return (await registration?.pushManager?.getSubscription()) || null;
-  } catch {
-    return null;
+    <div class="listing-details"><section class="listing-facts"><h2>О квартире</h2><dl class="instrument-facts">${facts.map(([label,value])=>detailFact(label,value)).join("")}</dl>${more}${centerJourney(x,listingMaps[x.id])}</section>
+      ${propertyLocation(x,specific?address:(x.city||address),query,map)}</div>
+  </article>`;
+  mountListingGallery(x);
+  const host=main.querySelector(".location-map");
+  setListingMap(host,navigator.onLine||!host.querySelector(".location-preview"));
+  if (!listingMaps[x.id] && query) {
+    fetch(`/api/geocode?q=${encodeURIComponent(query)}`, { cache: "no-store" })
+      .then(r => r.ok ? r.json() : null)
+      .then(geo => {
+        if (!geo || !finite(geo.lat) || !finite(geo.lon)) return;
+        listingMaps[x.id] = { lat: Number(geo.lat), lon: Number(geo.lon), exact: Boolean(specific) };
+        const factsBox = main.querySelector(".listing-facts");
+        if (factsBox && !factsBox.querySelector(".center-journey")) {
+          const journey = centerJourney(x, listingMaps[x.id]);
+          if (journey) factsBox.insertAdjacentHTML("beforeend", journey);
+        }
+      })
+      .catch(() => {});
   }
 }
-
-async function subscribePush() {
-  const response = await fetch('/api/push/key');
-  const data = await response.json();
-  if (!data.key) return false;
-  const registration = await navigator.serviceWorker.ready;
-  const subscription = await registration.pushManager.subscribe({
-    userVisibleOnly: true,
-    applicationServerKey: urlBase64ToUint8Array(data.key),
-  });
-  await fetch('/api/push/subscribe', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ subscription }),
-  });
-  return true;
+function info() {
+  showPanel(
+    "Источники и даты",
+    `<p class="muted">Даты сохранённых данных приведены по московскому времени</p>${line("Рыночные курсы", decimalDate(metadata.market.updated.fx, true))}${line("Металлы и акции", decimalDate(metadata.market.updated.metals, true))}${line("Криптовалюта (CoinPaprika)", decimalDate(metadata.market.updated.crypto, true))}${line("Вклады и ставка ЦБ", decimalDate(metadata.deposits.updated, true))}${line("Объявления", decimalDate(metadata.realty.updated, true))}<p>У каждой котировки и графика указаны источник и дата</p><div class="link-row">${srcLink("https://www.cbr.ru/currency_base/daily/", "ЦБ РФ")}</div>`,
+  );
 }
-
-async function togglePush() {
-  if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
-    toast('Браузер не поддерживает уведомления', true);
-    return;
+function renderRoute(initial = false) {
+  closeSavedMap();
+  listingObserver?.disconnect();
+  const [section,...tail]=location.hash.replace(/^#\/?/,"").split("?")[0].split("/");
+  let objectId;
+  try {objectId=decodeURIComponent(tail.join("/"))}catch{objectId=tail.join("/")}
+  const rawDest = section || "home";
+  const dest = rawDest === "cards" ? "accounts" : rawDest;
+  const isNew = dest !== page;
+  document
+    .querySelectorAll("dialog.date-menu[open]")
+    .forEach((calendar) => calendar.close());
+  if (dialog.open) dialog.close();
+  if (isNew) {
+    state.sort = "";
+    state.limit = 30;
   }
-  try {
-    const existing = await currentPushSubscription();
-    if (existing) {
-      await fetch('/api/push/unsubscribe', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ endpoint: existing.endpoint }),
-      }).catch(() => {});
-      await existing.unsubscribe();
-      updateBellState(false);
-      toast('Уведомления выключены');
-      return;
-    }
-
-    const permission = await Notification.requestPermission();
-    if (permission !== 'granted') {
-      toast('Без разрешения уведомления не придут', true);
-      return;
-    }
-
-    if (await subscribePush()) {
-      updateBellState(true);
-      toast('Уведомления включены: скачки цен, вклады, сводка');
-    } else {
-      toast('Уведомления не настроены на сервере', true);
-    }
-  } catch (err) {
-    toast(`Не удалось включить уведомления: ${err.message}`, true);
-  }
-}
-
-async function initPush() {
-  if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
-  try {
-    await navigator.serviceWorker.register('/sw.js');
-    const existing = await currentPushSubscription();
-    updateBellState(Boolean(existing));
-    if (existing) return;
-    // Просим разрешение сразу при открытии, но только один раз: отказ не переспрашиваем.
-    if ('Notification' in window && Notification.permission === 'default') {
-      const permission = await Notification.requestPermission();
-      if (permission === 'granted' && await subscribePush()) {
-        updateBellState(true);
-      }
-    }
-  } catch {
-    // без service worker сайт работает как обычно
-  }
-}
-
-/* ------------------------------------------------------------------ router */
-function route() {
-  const hash = location.hash.replace(/^#\/?/, '');
-  const [page, qs] = hash.split('?');
-  return { page: page || 'home', params: new URLSearchParams(qs || '') };
-}
-
-function renderUser() {
-  const profile = activeProfile();
-  const avatar = $('#user-avatar');
-  const name = $('#user-name');
-  if (avatar) avatar.textContent = (profile.name || '?').trim().charAt(0).toUpperCase() || '?';
-  if (name) name.textContent = profile.name;
-}
-
-function renderProfileForm() {
-  const profile = activeProfile();
-  const select = $('#profile-select');
-  if (!select) return;
-  select.innerHTML = S.profiles.items.map((p) => `<option value="${esc(p.id)}" ${p.id === profile.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
-  $('#profile-name').value = profile.name;
-  $('#profile-delete').disabled = S.profiles.items.length < 2;
-}
-
-function openProfileDialog() {
-  renderProfileForm();
-  const dlg = $('#profile-dialog');
-  if (!dlg.open) dlg.showModal();
-}
-
-function switchProfile(id) {
-  if (!S.profiles.items.some((p) => p.id === id)) return;
-  savePortfolio();
-  S.profiles.active = id;
-  saveProfiles();
-  S.portfolio = loadPortfolio(id);
-  renderProfileForm();
-  render();
-  renderUser();
-  toast(`Профиль: ${activeProfile().name}`);
-}
-
-function createProfile() {
-  if (S.profiles.items.length >= 10) return toast('Не больше 10 профилей', true);
-  savePortfolio();
-  const id = 'u' + Date.now().toString(36);
-  S.profiles.items.push({ id, name: `Профиль ${S.profiles.items.length + 1}` });
-  S.profiles.active = id;
-  S.portfolio = [];
-  saveProfiles();
-  savePortfolio();
-  renderProfileForm();
-  render();
-  renderUser();
-  toast('Новый профиль создан');
-}
-
-function deleteProfile() {
-  if (S.profiles.items.length < 2) return toast('Нельзя удалить единственный профиль', true);
-  const profile = activeProfile();
-  if (!confirm(`Удалить профиль «${profile.name}» и его портфель?`)) return;
-  S.profiles.items = S.profiles.items.filter((p) => p.id !== profile.id);
-  localStorage.removeItem(PORTFOLIO_PREFIX + profile.id);
-  S.profiles.active = S.profiles.items[0].id;
-  saveProfiles();
-  S.portfolio = loadPortfolio(S.profiles.active);
-  renderProfileForm();
-  render();
-  renderUser();
-  toast('Профиль удалён');
-}
-
-function saveProfileName(e) {
-  e.preventDefault();
-  const input = $('#profile-name');
-  const name = input.value.trim().slice(0, 24);
-  if (!name) {
-    input.focus();
-    return toast('Введите имя профиля', true);
-  }
-  activeProfile().name = name;
-  saveProfiles();
-  renderProfileForm();
-  render();
-  renderUser();
-  toast('Имя профиля сохранено');
-}
-
-const TILT_SELECTOR = '.bento-card, .re-card, .metal-card, .summary .card';
-let motionBound = false;
-
-const stockSparkCache = new Map();
-let stockSparkObserver = null;
-let stockSparkQueue = [];
-let stockSparkActive = 0;
-
-function renderStockSpark(slot, values) {
-  slot.innerHTML = values.length > 1
-    ? sparkline(values, values[values.length - 1] >= values[0] ? '#0fa97d' : '#e8564b', 120, 34)
-    : '<span class="muted">—</span>';
-}
-
-async function pumpStockSparks() {
-  if (stockSparkActive >= 3) return;
-  const job = stockSparkQueue.shift();
-  if (!job) return;
-  const cached = stockSparkCache.get(job.id);
-  if (cached) {
-    if (job.slot.isConnected) renderStockSpark(job.slot, cached);
-    pumpStockSparks();
-    return;
-  }
-  stockSparkActive += 1;
-  try {
-    const res = await fetch(`/api/history?kind=stock&id=${encodeURIComponent(job.id)}&range=7d`);
-    const data = res.ok ? await res.json() : {};
-    const values = (data.points || []).map((point) => Number(point.c)).filter(Number.isFinite);
-    stockSparkCache.set(job.id, values);
-    if (job.slot.isConnected) renderStockSpark(job.slot, values);
-  } catch {
-    if (job.slot.isConnected) renderStockSpark(job.slot, []);
-  }
-  stockSparkActive -= 1;
-  pumpStockSparks();
-}
-
-function queueStockSpark(id, slot) {
-  const cached = stockSparkCache.get(id);
-  if (cached) { renderStockSpark(slot, cached); return; }
-  const existing = stockSparkQueue.find((job) => job.id === id);
-  if (existing) { existing.slot = slot; return; }
-  stockSparkQueue.push({ id, slot });
-  pumpStockSparks();
-}
-
-function hydrateStockSparks() {
-  if (stockSparkObserver) stockSparkObserver.disconnect();
-  stockSparkQueue = [];
-  const slots = [...document.querySelectorAll('[data-spark-stock]')];
-  if (!slots.length) return;
-  if (!('IntersectionObserver' in window)) {
-    slots.slice(0, 24).forEach((slot) => queueStockSpark(slot.dataset.sparkStock, slot));
-    return;
-  }
-  stockSparkObserver = new IntersectionObserver((entries) => {
-    entries.forEach((entry) => {
-      if (!entry.isIntersecting) return;
-      stockSparkObserver.unobserve(entry.target);
-      queueStockSpark(entry.target.dataset.sparkStock, entry.target);
+  page = dest;
+  main.classList.toggle("overview-page", page === "home");
+  if (!$("#navigation a"))
+    $("#navigation").innerHTML = Object.entries(nav)
+      .map(
+        ([k, v]) =>
+          `<a class="navitem" ${k === page ? 'aria-current="page"' : ""} href="${link(k)}">${v}</a>`,
+      )
+      .join("");
+  $("#navigation")
+    .querySelectorAll("a")
+    .forEach((a) => {
+      if (a.hash === link(page)) a.setAttribute("aria-current", "page");
+      else a.removeAttribute("aria-current");
     });
-  }, { rootMargin: '220px' });
-  slots.forEach((slot) => stockSparkObserver.observe(slot));
-}
-
-function enhanceMotion() {
-  if (motionBound || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  motionBound = true;
-  let active = null;
-  let raf = 0;
-  document.addEventListener('pointermove', (e) => {
-    const el = e.target.closest?.(TILT_SELECTOR);
-    if (!el) return;
-    active = el;
-    const r = el.getBoundingClientRect();
-    const px = (e.clientX - r.left) / r.width;
-    const py = (e.clientY - r.top) / r.height;
-    if (!raf) raf = requestAnimationFrame(() => {
-      raf = 0;
-      if (!active) return;
-      active.style.transform = `perspective(900px) rotateX(${((0.5 - py) * 3.2).toFixed(2)}deg) rotateY(${((px - 0.5) * 3.2).toFixed(2)}deg) translateY(-2px)`;
-    });
-  }, { passive: true });
-  document.addEventListener('pointerout', (e) => {
-    const el = e.target.closest?.(TILT_SELECTOR);
-    if (!el || (e.relatedTarget && el.contains(e.relatedTarget))) return;
-    el.style.transform = '';
-  }, { passive: true });
-}
-
-function render() {
-  const { page, params } = route();
-  const view = $('#view');
-  let html = '';
-  let navKey = page;
-
-  if (page === 'home') html = homePage();
-  else if (page === 'crypto') html = cryptoPage();
-  else if (page === 'stocks') html = stocksPage();
-  else if (page === 'metals') html = metalsPage();
-  else if (page === 'fx') html = fxPage();
-  else if (page === 'deposits') html = depositsPage();
-  else if (page === 'cards') html = cardsPage();
-  else if (page === 'realty') html = realtyPage();
-  else if (page === 'search') html = searchPage(params);
-  else html = `<div class="empty-state"><h3>Страница не найдена</h3><a class="btn" href="#/">На главную</a></div>`;
-
-  view.innerHTML = html;
-  enhanceMotion();
-  if (page === 'home') applyHomeLayout();
-  if (page === 'stocks') hydrateStockSparks();
-
-  $$('[data-nav]').forEach((a) => a.classList.toggle('active', a.dataset.nav === navKey));
-  if (page === 'search') {
-    const q = params.get('q') || '';
-    const input = $('#search-input');
-    if (document.activeElement !== input) input.value = q;
+  if(objectId && page==="accounts"){
+    accountDetail(objectId);
+  }else if (objectId && (listType[page] || page==="deposits" || page==="realty")) {
+    if(listType[page])assetDetail(listType[page]+":"+objectId);
+    else if(page==="realty")realtyDetail(objectId);
+    else depositDetail(objectId);
+  } else {
+    main.innerHTML =
+      page === "home"
+        ? home()
+        : listType[page]
+          ? pageMarkets()
+          : page === "accounts" ? accountsPage()
+          : page === "deposits"
+            ? depositPage()
+            : page === "realty"
+              ? realtyPage()
+              : `${heading("Страница не найдена")}<a data-action="primary" class="btn" href="#/">На главную</a>`;
+    if (page === "accounts") accountRows();
+    if (page === "home") renderDashboardCharts();
+    if (listType[page]) marketsRows();
+    if (page==="fx") updateConverter();
+    if (page === "deposits") {
+      depositRows();
+    }
+    if (page === "realty") realtyRows();
   }
-  document.title = `${pageTitle(page)} — Монетка`;
-  updateSideStatus();
-  renderUser();
+  if (!initial) {
+    window.scrollTo(0, 0);
+    main.focus({ preventScroll: true });
+  }
+  animateIn(main);
+  document.title = `${objectId ? main.querySelector("h1").textContent : nav[page] || "Страница не найдена"} — Монетка`;
+  syncSegments();
+  const navigation = $("#navigation");
+  const activeLink = navigation.querySelector('[aria-current="page"]');
+  if (activeLink && navigation.scrollWidth > navigation.clientWidth) {
+    navigation.scrollLeft = activeLink.offsetLeft - (navigation.clientWidth - activeLink.offsetWidth) / 2;
+  }
+  lastPage = page;
 }
-
-function pageTitle(page) {
-  return { home: 'Главная', crypto: 'Криптовалюта', stocks: 'Акции', metals: 'Драгметаллы', fx: 'Валюта', deposits: 'Вклады банков', cards: 'Карты и счета', realty: 'Недвижимость', search: 'Поиск' }[page] || 'Монетка';
-}
-
-function updateSideStatus() {
-  const el = $('#side-status');
+function closeSheet() { dialog.close(); }
+document.addEventListener("click", (e) => {
+  const el = e.target.closest("button,a");
   if (!el) return;
-  const m = S.market;
-  const ok = m && m.crypto?.meta?.ok !== false && m.fx?.meta?.ok !== false;
-  const t = timeOf(m?.fx?.meta?.updated || m?.crypto?.meta?.updated);
-  el.textContent = S.loading ? 'Загрузка котировок…'
-    : `${ok ? 'Котировки онлайн' : 'Котировки из кэша'} · ${t}${S.deposits ? ' · вклады' : ''}${S.realty ? ' · недвижимость' : ''}`;
-}
+  if(el.hasAttribute("data-platforms")){
+    const x=realty.items.find(row=>String(row.id)===el.dataset.platforms);
+    if(x)showPanel("Где посмотреть квартиру",platformMenu(x));
+    return;
+  }
+  if (el.hasAttribute("data-market-view")) {
+    marketView = el.dataset.marketView;
+    try { localStorage.setItem('monetka.market.view',marketView); } catch {}
+    for (const b of el.parentElement.querySelectorAll("button")) b.setAttribute("aria-pressed",String(b === el));
+    marketsRows();
+    syncSegments();
+  } else if (el.matches("#convert-swap")) {
+    state.fxFromRub = !state.fxFromRub;
+    updateConverter();
+  } else if (el.matches("[data-metal-unit],[data-exchange],[data-property-view]")) {
+    const group = el.closest(".desk-tabs");
+    for (const button of group.querySelectorAll("button")) button.setAttribute("aria-pressed", String(button===el));
+    syncSegments();
+    if (el.hasAttribute("data-property-view")) {
+      state.propertyView=el.dataset.propertyView;
+      $("#realty-list").dataset.view=state.propertyView;
+    } else {
+      if (el.hasAttribute("data-exchange")) {state.exchange=el.dataset.exchange;state.limit=30;}
+      else state.metalUnit=el.dataset.metalUnit;
+      marketsRows();
+    }
+  } else if (el.matches(".calculation-toggle")) {
+    const expanded = el.getAttribute("aria-expanded") !== "true";
+    el.setAttribute("aria-expanded", String(expanded));
+    document.getElementById(el.getAttribute("aria-controls")).inert = !expanded;
+  } else if (el.matches("#close-panel,[data-close]")) closeSheet();
+  else if (el.matches("[data-settings]")) { settings(el.dataset.settings || ""); }
+  else if (el.matches("[data-key-rate]"))
+    showPanel(
+      "Ключевая ставка ЦБ",
+      `<div class="readout">${fmt(deposits.keyRate.value)}%</div><p>Ставка, на которую банки ориентируются при расчёте процентов по кредитам и вкладам</p>${line("Дата данных", decimalDate(deposits.keyRate.meta.updated, true))}<div class="link-row">${srcLink("https://www.cbr.ru/hd_base/KeyRate/", "Банк России")}</div>`,
+    );
+  else if (el.matches("[data-crypto-info]"))
+    showPanel(
+      "О ценах",
+      line("Котировки", "CoinPaprika") +
+        line("Дата", decimalDate(groupStamp("crypto"), true)) +
+        line("Пересчёт валют", "Курс ЦБ РФ на дату цены"),
+    );
+  else if (el.hasAttribute("data-crypto-unit")) {
+    state.cryptoUnit = el.dataset.cryptoUnit === "RUB" ? "RUB" : "USD";
+    try { localStorage.setItem("monetka.crypto.unit",state.cryptoUnit); } catch {}
+    document
+      .querySelectorAll("[data-crypto-unit]")
+      .forEach((b) =>
+        b.setAttribute(
+          "aria-pressed",
+          String(b.dataset.cryptoUnit === state.cryptoUnit),
+        ),
+      );
+    marketsRows();
+    $(".cover-figures").innerHTML = figureList("crypto");
+    syncSegments();
+  } else if(el.hasAttribute("data-room-pick")){
+    state.rooms=state.rooms===el.dataset.roomPick?"":el.dataset.roomPick;state.limit=30;
+    realtyRows();$(".cover-figures").innerHTML=figureList("realty");
+  } else if (el.matches("[data-re-filters]")) $("#re-city")?.focus();
+  else if (el.matches("[data-filter-reset]")) {
+    resetCatalog();
+  } else if (el.matches("[data-info]")) info();
+  else if (el.hasAttribute("data-deposit")) location.hash = "/deposits/" + encodeURIComponent(el.dataset.deposit);
+  else if (el.hasAttribute("data-asset")) {
+    const key=el.dataset.asset,sep=key.indexOf(":");
+    location.hash="/"+typeRoute[key.slice(0,sep)]+"/"+encodeURIComponent(key.slice(sep+1));
+  }
+  else if (el.hasAttribute("data-realty")) location.hash="/realty/"+encodeURIComponent(el.dataset.realty);
+  else if (el.hasAttribute("data-range")) {
+    const days = Number(el.dataset.range),
+      scope = el.dataset.scope;
+    if (scope === "detail") {
+      state.detailPeriod = days;
+      drawChart($("#detail-chart"), historyFor(state.asset,true), days, scope);
+    } else setDashboardPeriod(scope, days);
+    const next = document.querySelector(
+      `[data-range="${days}"][data-scope="${scope}"]`,
+    );
+    if (!e.detail) next?.focus();
+  } else if (el.hasAttribute("data-more")) {
+    state.limit += 30;
+    if (page === "realty") realtyRows();
+    else if(page==="stocks"){
+      const host=$("#market-list"),previous=host.querySelectorAll("[data-asset]").length,anchor=el.getBoundingClientRect().top;
+      marketsRows();
+      const added=[...host.querySelectorAll("[data-asset]")].slice(previous);
+      if(added.length){
+        const first=added[0];window.scrollBy(0,first.getBoundingClientRect().top-anchor);
+        first.focus({preventScroll:true});
+        if(!matchMedia("(prefers-reduced-motion: reduce)").matches)added.forEach((card,i)=>card.animate([{opacity:0,transform:"translateY(8px)"},{opacity:1,transform:"none"}],{duration:210,delay:Math.min(i,7)*22,fill:"backwards"}));
+      }
+    }else marketsRows();
+  } else if (el.matches('a[href^="#/"]') && dialog.open) closeSheet();
+});
+dialog.addEventListener("click", (e) => {
+  if (e.target === dialog) {
+    const r = dialog.getBoundingClientRect();
+    if (
+      e.clientX < r.left ||
+      e.clientX > r.right ||
+      e.clientY < r.top ||
+      e.clientY > r.bottom
+    )
+      closeSheet();
+  }
+});
+dialog.addEventListener("close", () => {
+  if (dialog.open) return;
+  dialog.querySelector(".sheet-actions")?.remove();
+  bodyPanel.replaceChildren();
+  if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+});
+document.addEventListener("change", (e) => {
+  const el = e.target;
+  const prefs={"dep-bank":"bank","dep-sort":"depositSort","dep-view":"depositView","dep-trend":"depositTrend","re-trend":"realtyTrend","re-view":"propertyView","quote-exchange":"exchange","quote-unit":page==="crypto"?"cryptoUnit":"metalUnit","quote-spark":"sparks"};
+  if(Object.hasOwn(prefs,el.id)||el.id==="quote-view"){
+    if(el.id==="quote-view")marketView=el.value;
+    else state[prefs[el.id]]=["dep-trend","re-trend","quote-spark"].includes(el.id)?el.value==="on":el.value;
+    if(el.id.startsWith("dep-"))depositRows();
+    else if(el.id.startsWith("re-"))realtyRows();
+    else {
+      try {localStorage.setItem("monetka.market.view",marketView);localStorage.setItem("monetka.market.sparks",state.sparks?"on":"off");localStorage.setItem("monetka.crypto.unit",state.cryptoUnit)}catch{}
+      state.limit=30;marketsRows();
+      if(page==="crypto")$(".cover-figures").innerHTML=figureList("crypto");
+    }
+    return;
+  }
+  if (el.id === "convert-code") {
+    state.fxCode = el.value;
+    updateConverter();
+  } else if (el.id === "market-sort") {
+    state.sort = el.value;
+    state.limit = 30;
+    marketsRows();
 
-/* ------------------------------------------------------------------ add position dialog */
-function openAdd(kind = 'crypto', preset = {}) {
-  S.addKind = kind;
-  S.addPreset = preset;
-  renderAddFields();
-  $('#form-error').textContent = '';
-  const dlg = $('#add-dialog');
-  if (!dlg.open) dlg.showModal();
-}
-
-function fieldHtml(label, inner, full = false) {
-  return `<div class="field ${full ? 'field--full' : ''}"><label>${label}</label>${inner}</div>`;
-}
-
-function renderAddFields() {
-  $$('#kind-seg .seg-btn').forEach((b) => b.classList.toggle('is-active', b.dataset.kind === S.addKind));
-  const box = $('#add-fields');
-  const today = isoDate();
-  const preset = S.addPreset;
-
-  if (S.addKind === 'crypto' || S.addKind === 'metal' || S.addKind === 'fx') {
-    const isCrypto = S.addKind === 'crypto';
-    const isFx = S.addKind === 'fx';
-    const list = isCrypto ? cryptoList() : isFx ? fxList() : metalList();
-    if (!list.length) {
-      box.innerHTML = `<p class="muted" style="grid-column:1/-1">Котировки ещё не загружены. Попробуйте через минуту.</p>`;
+  } else if (["re-city", "re-rooms", "re-sort", "re-source"].includes(el.id)) {
+    const key = {
+      "re-city": "city",
+      "re-rooms": "rooms",
+      "re-sort": "sort",
+      "re-source": "reSource",
+    }[el.id];
+    state[key] = el.value;
+    state.limit = 30;
+    realtyRows();
+  }
+});
+document.addEventListener("input", (e) => {
+  const el = e.target;
+  if (el.id === "convert-value") updateConverter();
+  else if (el.id === "dep-amount" || el.id === "dep-term") {
+    if(el.id==="dep-term")state.term=el.value!=="";
+    const key = el.id === "dep-amount" ? "amount" : "months";
+    if (el.value && el.validity.valid) state[key] = Number(el.value);
+    depositRows();
+  }
+});
+window.addEventListener("hashchange", () => renderRoute());
+function installSelectFallback() {
+  if (window.CSS?.supports("appearance", "base-select")) return;
+  const picker = document.createElement("dialog");
+  picker.className = "picker-window";
+  picker.setAttribute("aria-labelledby", "picker-title");
+  document.body.append(picker);
+  let select,
+    trigger,
+    typed = "",
+    timer;
+  let pickerMotion = null,
+    closing = false;
+  function closePicker(after) {
+    if (closing) return;
+    closing = true;
+    pickerMotion?.cancel();
+    function finish() {
+      picker.close();
+      closing = false;
+      after?.();
+    }
+    if (reduced()) return finish();
+    pickerMotion = picker.animate(
+      [
+        { opacity: 1, transform: "translateY(0) scale(1)" },
+        { opacity: 0, transform: "translateY(-5px) scale(.98)" },
+      ],
+      { duration: 135, easing: "ease-in", fill: "both" },
+    );
+    pickerMotion.onfinish = () => {
+      pickerMotion.cancel();
+      pickerMotion = null;
+      finish();
+    };
+  }
+  picker.addEventListener("cancel", (e) => {
+    e.preventDefault();
+    closePicker();
+  });
+  function enhance(root) {
+    const controls = root.matches?.("select")
+      ? [root]
+      : Array.from(root.querySelectorAll?.("select") || []);
+    for (const field of controls) {
+      if (field.hidden || field.multiple) continue;
+      const label =
+        field.parentElement.firstChild?.textContent.trim() ||
+        field.getAttribute("aria-label") ||
+        "Выбор";
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "select-fallback";
+      b.setAttribute("aria-haspopup", "dialog");
+      b.setAttribute("aria-expanded", "false");
+      const sync = () => {
+        const value = field.selectedOptions[0]?.textContent || "";
+        b.innerHTML = `<span>${esc(value)}</span><i class="picker-chevron" aria-hidden="true"></i>`;
+        b.setAttribute("aria-label", `${label}: ${value}`);
+      };
+      sync();
+      field.hidden = true;
+      field.after(b);
+      field.addEventListener("change", sync);
+      b.addEventListener("click", () => {
+        select = field;
+        trigger = b;
+        picker.innerHTML = `<h2 id="picker-title">${esc(label)}</h2><div role="radiogroup" aria-labelledby="picker-title">${Array.from(field.options, (opt, i) => `<button type="button" role="radio" data-index="${i}" aria-checked="${opt.selected}" ${opt.disabled ? "disabled" : ""}><span>${esc(opt.textContent)}</span></button>`).join("")}</div>`;
+        b.setAttribute("aria-expanded", "true");
+        pickerMotion?.cancel();
+        picker.showModal();
+        if (!reduced())
+          pickerMotion = picker.animate(
+            [
+              { opacity: 0, transform: "translateY(-7px) scale(.98)" },
+              { opacity: 1, transform: "none" },
+            ],
+            { duration: 210, easing: "cubic-bezier(.18,.8,.25,1)" },
+          );
+        picker.querySelector('[aria-checked="true"]')?.focus();
+      });
+    }
+  }
+  picker.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-index]");
+    if (b) {
+      const original = select;
+      original.selectedIndex = Number(b.dataset.index);
+      closePicker(() =>
+        original.dispatchEvent(new Event("change", { bubbles: true })),
+      );
       return;
     }
-    const assetId = (a) => isFx ? a.code : a.id;
-    const selected = preset.assetId || assetId(list[0]);
-    const item = list.find((x) => assetId(x) === selected) || list[0];
-    const unitPrice = isCrypto ? rub(item.price) : isFx ? item.value : item.price;
-    box.innerHTML = `
-      ${fieldHtml(isCrypto ? 'Актив' : isFx ? 'Валюта' : 'Металл', `<select id="f-asset">${list.map((a) => `<option value="${esc(assetId(a))}" ${assetId(a) === selected ? 'selected' : ''}>${esc(a.name)} · ${esc(isCrypto ? a.symbol : isFx ? a.code : '₽/г')}</option>`).join('')}</select>`, true)}
-      ${fieldHtml(isCrypto || isFx ? 'Количество' : 'Граммы', `<input id="f-qty" type="number" min="0" step="any" inputmode="decimal" placeholder="${isFx ? '1000' : '0,05'}" value="${preset.qty || ''}">`)}
-      ${fieldHtml(isFx ? 'Цена покупки, ₽ за единицу' : 'Цена покупки, ₽', `<input id="f-buy" type="number" min="0" step="any" inputmode="decimal" value="${preset.buy || unitPrice}">`)}
-      ${fieldHtml('Дата покупки', `<input id="f-date" type="date" max="${today}" value="${preset.date || today}">`, true)}
-      <div class="field field--full muted" style="font-size:10.5px">Текущая цена: ${money(unitPrice)}${isCrypto ? ` · $${price(item.price)}` : isFx ? ` за 1 ${esc(item.code)}` : '/г'}${isCrypto && item.tradeUrl ? ` · <a class="link-more" href="${esc(item.tradeUrl)}" ${clickTrack('crypto', item.id, `${item.name} (${item.symbol})`)} target="_blank" rel="noopener">Купить ${esc(item.symbol)} на Bybit ${icon('ext')}</a>` : ''}.</div>`;
-  } else {
-    const offers = depositList();
-    const top = offers[0];
-    const selected = preset.offerId || (top ? top.id : '');
-    box.innerHTML = `
-      ${fieldHtml('Вклад из подборки', `<select id="f-offer"><option value="">Свой вклад</option>${offers.map((d) => `<option value="${esc(d.id)}" ${d.id === selected ? 'selected' : ''}>${esc(d.bank)} — ${esc(d.name)} (${num(d.rate, 2)}%)</option>`).join('')}</select>`, true)}
-      ${fieldHtml('Название', `<input id="f-name" type="text" maxlength="80" value="${esc(preset.name || (top ? `${top.name}` : ''))}" placeholder="Например, Мой вклад">`, true)}
-      ${fieldHtml('Сумма, ₽', `<input id="f-amount" type="number" min="1000" step="1000" value="${preset.amount || 300000}">`)}
-      ${fieldHtml('Ставка, %', `<input id="f-rate" type="number" min="0" max="50" step="0.01" value="${preset.rate ?? (top ? top.rate : 14)}">`)}
-      ${fieldHtml('Дата открытия', `<input id="f-date" type="date" max="${today}" value="${preset.date || today}">`)}
-      ${fieldHtml('Срок, мес.', `<input id="f-months" type="number" min="1" max="60" step="1" value="${preset.months || 12}">`)}
-      ${fieldHtml('Капитализация', `<select id="f-cap"><option value="month" ${preset.cap !== 'none' && preset.cap !== 'quarter' ? 'selected' : ''}>Ежемесячно</option><option value="quarter" ${preset.cap === 'quarter' ? 'selected' : ''}>Ежеквартально</option><option value="none" ${preset.cap === 'none' ? 'selected' : ''}>Без капитализации</option></select>`, true)}
-      <div class="field field--full muted" style="font-size:10.5px">Ставку можно изменить вручную — например, если банк дал индивидуальные условия.</div>`;
-  }
-}
-
-function handleSubmit(e) {
-  e.preventDefault();
-  const err = $('#form-error');
-  const date = $('#f-date')?.value || isoDate();
-  let pos = null;
-
-  if (S.addKind === 'crypto' || S.addKind === 'metal' || S.addKind === 'fx') {
-    const qty = parseNum($('#f-qty')?.value);
-    const buy = parseNum($('#f-buy')?.value);
-    if (!(qty > 0)) return void (err.textContent = 'Укажите количество больше нуля.');
-    if (!(buy >= 0)) return void (err.textContent = 'Укажите цену покупки.');
-    const list = S.addKind === 'crypto' ? cryptoList() : S.addKind === 'fx' ? fxList() : metalList();
-    const asset = list.find((a) => (S.addKind === 'fx' ? a.code : a.id) === $('#f-asset').value);
-    if (!asset) return void (err.textContent = 'Выберите актив.');
-    pos = {
-      id: uid(), kind: S.addKind, assetId: S.addKind === 'fx' ? asset.code : asset.id, name: asset.name,
-      qty, buy, date,
-    };
-  } else {
-    const amount = parseNum($('#f-amount')?.value);
-    const rate = parseNum($('#f-rate')?.value);
-    const months = parseNum($('#f-months')?.value);
-    if (!(amount > 0)) return void (err.textContent = 'Укажите сумму вклада.');
-    if (!(rate >= 0)) return void (err.textContent = 'Укажите ставку.');
-    if (!(months > 0)) return void (err.textContent = 'Укажите срок в месяцах.');
-    const offer = depositList().find((d) => d.id === $('#f-offer')?.value);
-    pos = {
-      id: uid(), kind: 'deposit',
-      assetId: offer?.id || '',
-      name: $('#f-name')?.value.trim() || offer?.name || 'Вклад',
-      bank: offer?.bank || 'Банк',
-      url: offer?.url || '',
-      amount, rate, months, cap: $('#f-cap')?.value || 'month', date,
-    };
-  }
-
-  S.portfolio.push(pos);
-  savePortfolio();
-  err.textContent = '';
-  $('#add-dialog').close();
-  render();
-  toast('Позиция добавлена в портфель');
-}
-
-function addDemo() {
-  if (S.portfolio.length && !confirm('Заменить текущий портфель демонстрационным?')) return;
-  const now = new Date();
-  const btc = findCrypto('bitcoin');
-  const eth = findCrypto('ethereum');
-  const gold = findMetal('XAU');
-  const silver = findMetal('XAG');
-  const usd = findFx('USD');
-  const top = bestDeposit();
-  const daysAgo = (n) => isoDate(new Date(Date.now() - n * 864e5));
-  const positions = [];
-  if (btc) positions.push({ id: uid(), kind: 'crypto', assetId: 'bitcoin', name: 'Bitcoin', qty: 0.05, buy: rub(btc.price) * 0.88, date: daysAgo(140) });
-  if (eth) positions.push({ id: uid(), kind: 'crypto', assetId: 'ethereum', name: 'Ethereum', qty: 1.5, buy: rub(eth.price) * 0.93, date: daysAgo(90) });
-  if (gold) positions.push({ id: uid(), kind: 'metal', assetId: 'XAU', name: 'Золото', qty: 30, buy: gold.price * 0.94, date: daysAgo(220) });
-  if (silver) positions.push({ id: uid(), kind: 'metal', assetId: 'XAG', name: 'Серебро', qty: 500, buy: silver.price * 1.02, date: daysAgo(60) });
-  if (usd) positions.push({ id: uid(), kind: 'fx', assetId: 'USD', name: 'Доллар США', qty: 1000, buy: usd.value * 0.97, date: daysAgo(120) });
-  if (top) positions.push({
-    id: uid(), kind: 'deposit', assetId: top.id, name: top.name, bank: top.bank, url: top.url,
-    amount: 300000, rate: top.rate, months: 12, cap: 'month', date: daysAgo(95),
-  });
-  if (!positions.length) return toast('Нет данных для демо-портфеля', true);
-  S.portfolio = positions;
-  savePortfolio();
-  render();
-  toast('Демо-портфель загружен');
-}
-
-/* ------------------------------------------------------------------ ai forecast */
-function fmtForecast(value, unit) {
-  const number = Number(value);
-  if (!Number.isFinite(number)) return '—';
-  if (unit === 'USD') return `$${num(number, number < 1 ? 4 : 2)}`;
-  if (unit === 'RUB') return money(number);
-  return `${money(number)}/г`;
-}
-
-/* ------------------------------------------------------------------ interactive chart */
-const chartState = {
-  seq: 0, kind: '', id: '', name: '', symbol: '', unit: '',
-  range: '1m', horizon: 30, points: [], forecast: null, showForecast: false,
-  view: { start: 0, end: 0 }, hover: null, dragging: false, drag: null,
-  historyLoading: false, historyError: '', forecastLoading: false, forecastError: '',
-};
-const chartHistoryCache = new Map();
-const CHART_RANGE_LABELS = { '1d': '1Д', '7d': '7Д', '1m': '1М', '3m': '3М', '1y': '1Г', all: 'Всё' };
-
-function preferredHorizon(range) {
-  if (range === '1d' || range === '7d') return 7;
-  if (range === '1m') return 30;
-  return 90;
-}
-
-function chartLongDate(iso) {
-  const date = new Date(iso);
-  return isFinite(date) ? date.toLocaleDateString('ru-RU', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
-}
-
-function chartLabelDate(iso, range) {
-  const date = new Date(iso);
-  if (!isFinite(date)) return '—';
-  if (range === '1y' || range === 'all') {
-    return date.toLocaleDateString('ru-RU', { month: 'short', year: '2-digit' });
-  }
-  return date.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' });
-}
-
-function chartAllPoints() {
-  const history = chartState.points || [];
-  if (!history.length) return [];
-  const forecast = chartState.showForecast ? (chartState.forecast?.points || []) : [];
-  if (!forecast.length) return history;
-  const last = new Date(history[history.length - 1].t).getTime();
-  const base = isFinite(last) ? last : Date.now();
-  return history.concat(forecast.map((price, index) => ({
-    t: new Date(base + (index + 1) * 86400000).toISOString(),
-    c: Number(price),
-    forecast: true,
-  })));
-}
-
-function chartToolbarHtml() {
-  const ranges = chartState.kind === 'crypto' || chartState.kind === 'stock' ? ['1d', '7d', '1m', '3m', '1y', 'all'] : ['7d', '1m', '3m', '1y', 'all'];
-  return `<div class="chart-toolbar">
-    <div class="chart-ranges">${ranges.map((range) => `<button class="chart-tab${chartState.range === range ? ' is-active' : ''}" type="button" data-chart-range="${range}">${CHART_RANGE_LABELS[range]}</button>`).join('')}</div>
-  </div>`;
-}
-
-function renderChartLegend() {
-  const box = $('#chart-legend');
-  if (!box) return;
-  box.innerHTML = '<span><i class="legend-line"></i>история</span>';
-}
-
-function renderChartToolbar() {
-  const bar = $('#chart-toolbar');
-  if (bar) bar.innerHTML = chartToolbarHtml();
-  renderChartLegend();
-}
-
-function chartSvg(all) {
-  const width = 920, height = 380, padL = 78, padR = 22, padT = 26, padB = 44;
-  if (all.length < 2) return '<div class="chart-empty">Мало данных для графика</div>';
-  const start = Math.max(0, Math.min(chartState.view.start, all.length - 2));
-  const end = Math.max(start + 1, Math.min(chartState.view.end, all.length - 1));
-  const visible = all.slice(start, end + 1);
-  const band = chartState.forecast ? Math.max(0, Number(chartState.forecast.bandPct) || 0) / 100 : 0;
-  const values = visible.map((point) => Number(point.c)).filter(Number.isFinite);
-  if (band) {
-    for (const point of visible) {
-      if (point.forecast) values.push(Number(point.c) * (1 + band), Number(point.c) * (1 - band));
-    }
-  }
-  if (!values.length) return '<div class="chart-empty">Нет данных</div>';
-  let min = Math.min(...values), max = Math.max(...values);
-  const pad = (max - min) * 0.08 || Math.abs(max) * 0.02 || 1;
-  min -= pad; max += pad;
-  const x = (index) => padL + ((index - start) / (end - start)) * (width - padL - padR);
-  const y = (value) => padT + (1 - (value - min) / (max - min)) * (height - padT - padB);
-  const indexed = visible.map((point, offset) => ({ point, index: start + offset }));
-  const hist = indexed.filter((item) => !item.point.forecast && Number.isFinite(Number(item.point.c)));
-  const fc = indexed.filter((item) => item.point.forecast && Number.isFinite(Number(item.point.c)));
-  const boundary = chartState.points.length - 1;
-  const boundaryVisible = boundary >= start && boundary <= end;
-  const histPath = hist.map((item, index) => `${index ? 'L' : 'M'}${x(item.index).toFixed(1)} ${y(Number(item.point.c)).toFixed(1)}`).join(' ');
-  const histArea = hist.length
-    ? `${histPath} L ${x(hist[hist.length - 1].index).toFixed(1)} ${(height - padB).toFixed(1)} L ${x(hist[0].index).toFixed(1)} ${(height - padB).toFixed(1)} Z`
-    : '';
-  const forecastPoints = [];
-  if (boundaryVisible && chartState.points[boundary]) {
-    forecastPoints.push({ index: boundary, c: Number(chartState.points[boundary].c) });
-  }
-  for (const item of fc) forecastPoints.push({ index: item.index, c: Number(item.point.c) });
-  const direction = chartState.forecast?.direction;
-  const color = direction === 'down' ? '#e8564b' : direction === 'up' ? '#0fa97d' : '#17181a';
-  const fill = direction === 'down' ? '#fbf0ed' : direction === 'up' ? '#e8faf5' : '#eef2f8';
-  let forecastPath = '', bandPoly = '', forecastEdges = '';
-  if (forecastPoints.length >= 2) {
-    forecastPath = forecastPoints.map((item, index) => `${index ? 'L' : 'M'}${x(item.index).toFixed(1)} ${y(item.c).toFixed(1)}`).join(' ');
-    if (band) {
-      const top = forecastPoints.map((item) => [x(item.index), y(item.c * (1 + band))]);
-      const bottom = [...forecastPoints].reverse().map((item) => [x(item.index), y(item.c * (1 - band))]);
-      bandPoly = [...top, ...bottom].map((point) => `${point[0].toFixed(1)},${point[1].toFixed(1)}`).join(' ');
-      const upperPath = forecastPoints.map((item, index) => `${index ? 'L' : 'M'}${x(item.index).toFixed(1)} ${y(item.c * (1 + band)).toFixed(1)}`).join(' ');
-      const lowerPath = forecastPoints.map((item, index) => `${index ? 'L' : 'M'}${x(item.index).toFixed(1)} ${y(item.c * (1 - band)).toFixed(1)}`).join(' ');
-      forecastEdges = `<path d="${upperPath}" fill="none" stroke="${color}" stroke-width="1.1" stroke-dasharray="2 4" opacity=".6"/><path d="${lowerPath}" fill="none" stroke="${color}" stroke-width="1.1" stroke-dasharray="2 4" opacity=".6"/>`;
-    }
-  }
-  const grid = [0.25, 0.5, 0.75].map((part) => {
-    const gy = padT + part * (height - padT - padB);
-    return `<line x1="${padL}" y1="${gy.toFixed(1)}" x2="${width - padR}" y2="${gy.toFixed(1)}" stroke="#e7eef1"/>`;
-  }).join('');
-  let cross = '', tip = '';
-  if (chartState.hover != null && chartState.hover >= start && chartState.hover <= end && all[chartState.hover]) {
-    const hover = all[chartState.hover];
-    const hx = x(chartState.hover);
-    const hy = y(Number(hover.c));
-    cross = `<line x1="${hx.toFixed(1)}" y1="${padT}" x2="${hx.toFixed(1)}" y2="${height - padB}" stroke="#9fb0c3" stroke-dasharray="3 4"/><circle cx="${hx.toFixed(1)}" cy="${hy.toFixed(1)}" r="3.5" fill="${hover.forecast ? color : '#40536a'}"/>`;
-    tip = `<div class="chart-tip" style="left:${(hx / width * 100).toFixed(2)}%;top:8px">${esc(chartLongDate(hover.t))}<br>${esc(fmtForecast(hover.c, chartState.unit))} · ${hover.forecast ? 'прогноз' : 'история'}</div>`;
-  }
-  return `<svg class="chart-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Интерактивный график ${esc(chartState.name)}">
-    ${grid}
-    ${histArea ? `<path d="${histArea}" fill="${fill}" opacity=".65"/>` : ''}
-    ${histPath ? `<path d="${histPath}" fill="none" stroke="#40536a" stroke-width="2.1" stroke-linejoin="round" stroke-linecap="round"/>` : ''}
-    ${bandPoly ? `<polygon points="${bandPoly}" fill="${color}" opacity=".14"/>` : ''}
-    ${forecastEdges}
-    ${forecastPath ? `<path d="${forecastPath}" fill="none" stroke="${color}" stroke-width="2.5" stroke-dasharray="7 5" stroke-linejoin="round" stroke-linecap="round"/>` : ''}
-    ${boundaryVisible ? `<line x1="${x(boundary)}" y1="${padT}" x2="${x(boundary)}" y2="${height - padB}" stroke="#cfd8e3" stroke-dasharray="3 4"/>` : ''}
-    ${cross}
-    <text x="${padL - 8}" y="${padT}" text-anchor="end" class="chart-label">${esc(fmtForecast(max, chartState.unit))}</text>
-    <text x="${padL - 8}" y="${height - padB}" text-anchor="end" class="chart-label">${esc(fmtForecast(min, chartState.unit))}</text>
-    <text x="${padL}" y="${height - 12}" class="chart-label">${esc(chartLabelDate(all[start].t, chartState.range))}</text>
-    <text x="${(padL + width - padR) / 2}" y="${height - 12}" text-anchor="middle" class="chart-label">${esc(chartLabelDate(all[Math.floor((start + end) / 2)].t, chartState.range))}</text>
-    <text x="${width - padR}" y="${height - 12}" text-anchor="end" class="chart-label">${esc(chartLabelDate(all[end].t, chartState.range))}</text>
-    ${chartState.showForecast && chartState.forecast ? `<text x="${width - padR}" y="${padT - 8}" text-anchor="end" class="chart-end">AI-прогноз ${chartState.forecast.horizonDays} дн.</text>` : ''}
-  </svg>${tip}`;
-}
-
-function chartLoadingSkeleton() {
-  return `<div class="chart-skeleton" role="status" aria-label="Загружаем историю" aria-busy="true">
-    <div class="chart-skeleton-head">${skeletonLine('sk-chart-title')}${skeletonLine('sk-chart-price')}</div>
-    <div class="chart-skeleton-plot" aria-hidden="true">
-      ${Array.from({ length: 4 }, () => '<span></span>').join('')}
-      <svg viewBox="0 0 600 180" preserveAspectRatio="none"><path d="M0 142 C45 132 54 148 92 118 S150 130 190 96 S246 115 292 78 S352 90 395 61 S455 83 496 42 S552 54 600 18"/></svg>
-    </div>
-    <div class="chart-skeleton-foot">${skeletonLine('sk-chart-date')}${skeletonLine('sk-chart-date')}</div>
-  </div>`;
-}
-
-function renderChartStage() {
-  const stage = $('#chart-stage');
-  if (!stage) return;
-  if (chartState.historyLoading) {
-    stage.innerHTML = chartLoadingSkeleton();
-    return;
-  }
-  if (chartState.historyError) {
-    stage.innerHTML = `<div class="chart-error">${icon('shield')}<span>${esc(chartState.historyError)}</span></div>`;
-    return;
-  }
-  const points = chartAllPoints();
-  stage.innerHTML = points.length ? chartSvg(points) : '<div class="chart-empty">Нет данных для графика</div>';
-}
-
-function updateChartSub() {
-  const sub = $('#forecast-sub');
-  if (!sub) return;
-  const last = chartState.points[chartState.points.length - 1];
-  const label = CHART_RANGE_LABELS[chartState.range] || chartState.range;
-  sub.textContent = last
-    ? `${label} · ${fmtForecast(last.c, chartState.unit)} · ${chartState.points.length} точек`
-    : 'Загружаем историю…';
-}
-
-function bindChartEvents() {
-  const stage = $('#chart-stage');
-  if (!stage) return;
-  stage.addEventListener('wheel', (event) => {
-    event.preventDefault();
-    const all = chartAllPoints();
-    if (all.length < 3) return;
-    const rect = stage.getBoundingClientRect();
-    const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
-    const start = Math.max(0, Math.min(chartState.view.start, all.length - 2));
-    const end = Math.max(start + 1, Math.min(chartState.view.end, all.length - 1));
-    const span = end - start;
-    const minSpan = Math.min(10, all.length - 1);
-    const nextSpan = Math.max(minSpan, Math.min(all.length - 1, Math.round(span * (event.deltaY > 0 ? 1.2 : 0.8))));
-    const anchor = start + ratio * span;
-    let nextStart = Math.round(anchor - ratio * nextSpan);
-    nextStart = Math.max(0, Math.min(all.length - 1 - nextSpan, nextStart));
-    chartState.view = { start: nextStart, end: nextStart + nextSpan };
-    renderChartStage();
-  }, { passive: false });
-  stage.addEventListener('mousedown', (event) => {
-    if (event.button !== 0) return;
-    const all = chartAllPoints();
-    if (all.length < 2) return;
-    chartState.dragging = true;
-    chartState.drag = { x: event.clientX, start: chartState.view.start, end: chartState.view.end };
-    stage.style.cursor = 'grabbing';
-    const onMove = (moveEvent) => {
-      if (!chartState.dragging || !chartState.drag) return;
-      const rect = stage.getBoundingClientRect();
-      const span = chartState.drag.end - chartState.drag.start;
-      const shift = Math.round(-(moveEvent.clientX - chartState.drag.x) / rect.width * span);
-      const maxStart = Math.max(0, all.length - 1 - span);
-      const nextStart = Math.max(0, Math.min(maxStart, chartState.drag.start + shift));
-      chartState.view = { start: nextStart, end: nextStart + span };
-      renderChartStage();
-    };
-    const onUp = () => {
-      chartState.dragging = false;
-      chartState.drag = null;
-      stage.style.cursor = 'crosshair';
-      window.removeEventListener('mousemove', onMove);
-    };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp, { once: true });
-  });
-  stage.addEventListener('mousemove', (event) => {
-    if (chartState.dragging) return;
-    const all = chartAllPoints();
-    const rect = stage.getBoundingClientRect();
-    const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
-    const start = Math.max(0, Math.min(chartState.view.start, all.length - 2));
-    const end = Math.max(start + 1, Math.min(chartState.view.end, all.length - 1));
-    const index = Math.round(start + ratio * (end - start));
-    if (index !== chartState.hover) {
-      chartState.hover = index;
-      renderChartStage();
+    if (e.target === picker) {
+      const r = picker.getBoundingClientRect();
+      if (
+        e.clientX < r.x ||
+        e.clientX > r.right ||
+        e.clientY < r.y ||
+        e.clientY > r.bottom
+      )
+        closePicker();
     }
   });
-  stage.addEventListener('mouseleave', () => {
-    if (chartState.dragging) return;
-    if (chartState.hover != null) {
-      chartState.hover = null;
-      renderChartStage();
-    }
+  picker.addEventListener("keydown", (e) => {
+    const opts = Array.from(
+      picker.querySelectorAll("[data-index]:not([disabled])"),
+    );
+    let i = opts.indexOf(document.activeElement);
+    if (e.key === "Home") i = 0;
+    else if (e.key === "End") i = opts.length - 1;
+    else if (e.key === "ArrowDown") i = (i + 1) % opts.length;
+    else if (e.key === "ArrowUp") i = (i - 1 + opts.length) % opts.length;
+    else if (e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.metaKey) {
+      clearTimeout(timer);
+      typed += e.key.toLocaleLowerCase("ru");
+      timer = setTimeout(() => (typed = ""), 650);
+      i = opts.findIndex((b) =>
+        b.textContent.trim().toLocaleLowerCase("ru").startsWith(typed),
+      );
+    } else return;
+    e.preventDefault();
+    opts[i]?.focus();
   });
+  picker.addEventListener("close", () => {
+    typed = "";
+    trigger?.setAttribute("aria-expanded", "false");
+    if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+  });
+  enhance(main);
+  const observer = new MutationObserver((changes) =>
+    changes.forEach((c) =>
+      c.addedNodes.forEach((n) => {
+        if (n.nodeType === 1) enhance(n);
+      }),
+    ),
+  );
+  observer.observe(main, { childList: true, subtree: true });
+  observer.observe(bodyPanel, { childList: true, subtree: true });
 }
-
-async function loadChartHistory() {
-  const seq = chartState.seq;
-  chartState.historyLoading = true;
-  chartState.historyError = '';
-  renderChartToolbar();
-  renderChartStage();
-  updateChartSub();
-  const key = `${chartState.kind}:${chartState.id}:${chartState.range}`;
-  try {
-    let data = chartHistoryCache.get(key);
-    if (!data) {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 30000);
-      try {
-        const res = await fetch(`/api/history?kind=${encodeURIComponent(chartState.kind)}&id=${encodeURIComponent(chartState.id)}&range=${encodeURIComponent(chartState.range)}`, { signal: controller.signal });
-        const payload = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(payload.error || `Ошибка ${res.status}`);
-        data = payload;
-      } finally {
-        clearTimeout(timer);
+const segmentControllers = new WeakMap();
+function syncSegments(instant = false) {
+  for (const group of document.querySelectorAll(
+    "#navigation,.switches,.range,.desk-tabs,.view-modes,.account-kinds",
+  )) {
+    let control = segmentControllers.get(group);
+    if (!control) {
+      control = bindSegment(group);
+      segmentControllers.set(group, control);
+    }
+    control(instant);
+  }
+}
+function bindSegment(group) {
+  const thumb = document.createElement("span");
+  thumb.className = "segment-thumb";
+  thumb.setAttribute("aria-hidden", "true");
+  const tail = thumb.cloneNode(false);
+  tail.classList.add("segment-tail");
+  group.prepend(tail, thumb);
+  group.classList.add("segmented");
+  const items = () =>
+    Array.from(group.querySelectorAll(":scope > a,:scope > button"));
+  const active = () =>
+    group.querySelector('[aria-current="page"],[aria-pressed="true"]');
+  const geometry = (el, base) => {
+    if (el.matches("button,a"))
+      return {
+        x: el.offsetLeft,
+        y: el.offsetTop,
+        w: el.offsetWidth,
+        h: el.offsetHeight,
+      };
+    const r = el.getBoundingClientRect();
+    return {
+      x: r.left - base.left + group.scrollLeft,
+      y: r.top - base.top + group.scrollTop,
+      w: r.width,
+      h: r.height,
+    };
+  };
+  let drag = null,
+    blockClick = false,
+    initialized = false;
+  function place(rect, direct) {
+    for (const layer of [thumb, tail]) {
+      layer.classList.toggle("tracking", direct);
+      layer.style.width = rect.w + "px";
+      layer.style.height = rect.h + "px";
+      layer.style.transform = `translate3d(${rect.x}px,${rect.y}px,0)`;
+    }
+    if (!initialized) {
+      thumb.getBoundingClientRect();
+      initialized = true;
+    }
+  }
+  function settle(instant = false) {
+    const current = active();
+    thumb.hidden = tail.hidden = !current;
+    if (current && !drag)
+      place(
+        geometry(current, group.getBoundingClientRect()),
+        instant || !initialized,
+      );
+  }
+  if (group.id === "navigation" && typeof ResizeObserver === "function") {
+    const observer = new ResizeObserver(() => settle());
+    observer.observe(group);
+    items().forEach(item => observer.observe(item));
+  }
+  group.addEventListener("dragstart", (e) => e.preventDefault());
+  group.addEventListener("pointerdown", (e) => {
+    if (group.id === "navigation" && e.pointerType === "touch" && group.scrollWidth > group.clientWidth) return;
+    const pressed = e.target.closest("button,a");
+    if (
+      !pressed ||
+      !e.isPrimary ||
+      e.button !== 0 ||
+      e.ctrlKey ||
+      e.metaKey ||
+      e.shiftKey ||
+      e.altKey
+    )
+      return;
+    const base = group.getBoundingClientRect(),
+      targets = items().map((el) => ({ el, ...geometry(el, base) }));
+    const current = geometry(thumb, base);
+    drag = {
+      id: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      gripX:
+        pressed === active()
+          ? current.x +
+            current.w / 2 -
+            (e.clientX - base.left + group.scrollLeft)
+          : 0,
+      gripY:
+        pressed === active()
+          ? current.y + current.h / 2 - (e.clientY - base.top + group.scrollTop)
+          : 0,
+      base,
+      targets,
+      current,
+      ready: false,
+      chosen: pressed,
+      wrap: targets.some((t) => Math.abs(t.y - targets[0].y) > 10),
+    };
+  });
+  function track(e) {
+    if (!drag || drag.id !== e.pointerId) return;
+    const dx = e.clientX - drag.startX,
+      dy = e.clientY - drag.startY;
+    if (!drag.ready) {
+      if (Math.hypot(dx, dy) < 5) return;
+      if (!drag.wrap && Math.abs(dy) > Math.abs(dx) * 1.4) {
+        drag = null;
+        return;
       }
-      chartHistoryCache.set(key, data);
+      drag.ready = true;
+      group.setPointerCapture(e.pointerId);
+      group.classList.add("dragging");
     }
-    if (seq !== chartState.seq) return;
-    if (!data.points || !data.points.length) throw new Error('Нет данных по истории');
-    chartState.points = data.points;
-    chartState.unit = data.unit || chartState.unit;
-    chartState.name = data.name || chartState.name;
-    chartState.symbol = data.symbol || chartState.symbol;
-    chartState.view = { start: 0, end: Math.max(1, chartState.points.length - 1) };
-    chartState.historyLoading = false;
-    if (chartState.forecast) chartState.view = { start: 0, end: chartAllPoints().length - 1 };
-    renderChartToolbar();
-    renderChartStage();
-      updateChartSub();
-  } catch (err) {
-    if (seq !== chartState.seq) return;
-    chartState.historyLoading = false;
-    chartState.historyError = err.name === 'AbortError' ? 'История не загрузилась вовремя.' : (err.message || 'Не удалось загрузить историю.');
-    renderChartStage();
-      updateChartSub();
+    const minX = Math.min(...drag.targets.map((t) => t.x)),
+      maxX = Math.max(...drag.targets.map((t) => t.x + t.w));
+    const minY = Math.min(...drag.targets.map((t) => t.y)),
+      maxY = Math.max(...drag.targets.map((t) => t.y + t.h));
+    const cx = Math.max(
+      minX,
+      Math.min(
+        maxX,
+        e.clientX - drag.base.left + group.scrollLeft + drag.gripX,
+      ),
+    );
+    const cy = drag.wrap
+      ? Math.max(
+          minY,
+          Math.min(
+            maxY,
+            e.clientY - drag.base.top + group.scrollTop + drag.gripY,
+          ),
+        )
+      : drag.current.y + drag.current.h / 2;
+    const dist = (t) =>
+      Math.hypot(
+        cx - t.x - t.w / 2,
+        (cy - t.y - t.h / 2) * (drag.wrap ? 1.75 : 1),
+      );
+    const nearest = drag.targets.reduce((best, t) =>
+      dist(t) < dist(best) ? t : best,
+    );
+    drag.chosen = nearest.el;
+    // Blend each width around its centre so crossing a label boundary never resizes the pill abruptly.
+    let weight = 0,
+      weightedWidth = 0,
+      weightedHeight = 0;
+    for (const target of drag.targets) {
+      const factor = 1 / Math.max(0.001, dist(target) ** 2);
+      weight += factor;
+      weightedWidth += target.w * factor;
+      weightedHeight += target.h * factor;
+    }
+    const w = weightedWidth / weight,
+      h = weightedHeight / weight;
+    place(
+      {
+        x: Math.max(minX, Math.min(maxX - w, cx - w / 2)),
+        y: Math.max(minY, Math.min(maxY - h, cy - h / 2)),
+        w,
+        h,
+      },
+      true,
+    );
+  }
+  function release(e, cancelled = false) {
+    if (!drag || drag.id !== e.pointerId) return;
+    if (drag.ready && !cancelled) track(e);
+    const end = drag;
+    drag = null;
+    group.classList.remove("dragging");
+    if (group.hasPointerCapture(e.pointerId))
+      group.releasePointerCapture(e.pointerId);
+    if (end.ready) {
+      blockClick = true;
+      setTimeout(() => {
+        blockClick = false;
+      }, 0);
+      if (!cancelled) {
+        place(geometry(end.chosen, group.getBoundingClientRect()), false);
+        end.chosen.click();
+      } else settle();
+    }
+  }
+  group.addEventListener("pointermove", track);
+  group.addEventListener("pointerup", (e) => release(e));
+  group.addEventListener("pointercancel", (e) => release(e, true));
+  group.addEventListener("lostpointercapture", (e) => {
+    if (e.target === group) release(e, true);
+  });
+  group.addEventListener("pointerleave", () => {
+    if (drag && !drag.ready) drag = null;
+  });
+  group.addEventListener(
+    "click",
+    (e) => {
+      if (blockClick && e.isTrusted) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
+      const item = e.target.closest("button,a");
+      if (item && !e.metaKey && !e.ctrlKey) {
+        place(geometry(item, group.getBoundingClientRect()), false);
+        if (!reduced() && (e.detail || blockClick)) {
+          for (const animation of item.getAnimations())
+            if (animation.id === "segment-press") animation.cancel();
+          item.animate(
+            [
+              { scale: ".975" },
+              { scale: "1.035", offset: 0.42 },
+              { scale: ".997", offset: 0.78 },
+              { scale: "1" },
+            ],
+            { id: "segment-press", duration: 335, easing: "ease-out" },
+          );
+        }
+      }
+    },
+    true,
+  );
+  group.addEventListener("keydown", (e) => {
+    if (!["ArrowRight", "ArrowLeft", "Home", "End"].includes(e.key)) return;
+    const all = items(),
+      index = all.indexOf(document.activeElement);
+    if (index < 0) return;
+    e.preventDefault();
+    const next =
+      e.key === "Home"
+        ? 0
+        : e.key === "End"
+          ? all.length - 1
+          : (index + (e.key === "ArrowRight" ? 1 : -1) + all.length) %
+            all.length;
+    all[next].focus();
+    all[next].click();
+  });
+  return settle;
+}
+window.addEventListener("resize", () => syncSegments(true));
+document.fonts.ready.then(() => syncSegments(true));
+const marketSections = {
+  fx: { title: "Валюты", subject: "Курсы к рублю", mark: "₽", defaults: ["USD","EUR"], chart: "USD" },
+  deposits: { title: "Вклады", subject: "Избранные банки", defaults: ["Альфа-Банк","ВТБ","Газпромбанк"] },
+  crypto: { title: "Криптовалюта", subject: "Котировки монет", defaults: ["bitcoin","ethereum"], chart: "bitcoin" },
+  stocks: { title: "Акции", subject: "Котировки компаний", defaults: ["SBER","GAZP"], chart: "SBER" },
+  metals: { title: "Металлы", subject: "Цена за грамм", defaults: ["XAU","XAG"], chart: "XAU" },
+  realty: { title: "Недвижимость", subject: "Объявления по городам", defaults: ["Санкт-Петербург"] },
+  rate: { title: "Ключевая ставка", subject: "Банк России", defaults: [] }
+};
+const pluralRules = new Intl.PluralRules("ru");
+function counted(value,one,few,many) {
+  const form = pluralRules.select(value);
+  return `${fmt(value)} ${form === "one" ? one : form === "few" ? few : many}`;
+}
+const sectionMedia = { accounts: "v2/covers/accounts.webp", fx: "v2/covers/fx.webp", deposits: "v2/covers/deposits.webp", crypto: "v2/covers/crypto.webp", stocks: "v2/covers/stocks.webp", metals: "v2/covers/metals.webp", realty: "v2/covers/realty.webp" };
+function sectionFigures(section) {
+  const quote = (type, id, label) => {
+    const item = getAsset(type,id);
+    return item && [label,getValue(type,item)];
+  };
+  switch (section) {
+    case "fx": return [quote("fx","USD","Доллар США"),quote("fx","EUR","Евро")];
+    case "crypto": {
+      const unit=state.cryptoUnit, rate=unit==="RUB"?fxRateOn(metadata.market.updated.crypto):1;
+      const sum=key=>byType.crypto.every(x=>finite(x[key])) && finite(rate) ? byType.crypto.reduce((a,x)=>a+Number(x[key]),0)*rate : null;
+      return [[`Капитализация ${counted(byType.crypto.length,"монеты","монет","монет")}`,compactAmount(sum("marketCap"),unitSymbol[unit])],["Оборот за 24 часа",compactAmount(sum("volume"),unitSymbol[unit])]];
+    }
+    case "metals": return [quote("metal","XAU","Золото за грамм"),quote("metal","XAG","Серебро за грамм")];
+    case "deposits": return [["Банков",fmt(new Set(deposits.items.map(d => d.bank)).size)],["Вкладов и счетов",fmt(deposits.items.length)]];
+    case "stocks": {
+      const rising=byType.stock.filter(x=>finite(x.change24h) && x.change24h>0).length;
+      const falling=byType.stock.filter(x=>finite(x.change24h) && x.change24h<0).length;
+      return [["Выросли за день",counted(rising,"бумага","бумаги","бумаг")],["Снизились за день",counted(falling,"бумага","бумаги","бумаг")]];
+    }
+    case "realty": return [["Москва · средняя цена м²",money(realty.stats.moscow?.avgM2)],["Россия · медиана за квартиру",money(realty.stats.russia?.median)]];
+    default: return [];
   }
 }
+function spotlight(section) {
+  const type=section==="stocks"?"stock":"crypto";
+  const items=byType[type].filter(x=>finite(dailyPercent(type,x)) && (type!=="stock" || !state.exchange || x.market===state.exchange));
+  items.sort((a,b)=>dailyPercent(type,b)-dailyPercent(type,a));
+  if(!items.length)return "";
+  return [items[0],items.at(-1)].map((x,i)=>`<button class="market-stat spotlight" data-asset="${esc(type+":"+itemId(type,x))}"><span>${i?"Слабее всех за день":"Сильнее всех за день"}</span><strong data-link-label>${display(getName(type,x))}</strong><small>${change(dailyPercent(type,x))}</small><i aria-hidden="true">›</i></button>`).join("");
+}
+function figureList(section) {
+  if(section==="stocks"||section==="crypto")return spotlight(section);
+  if(section==="realty")return `<div class="property-picks">${["1","2","3"].map(n=>`<button data-room-pick="${n}" aria-pressed="${state.rooms===n}">${n}-комн.</button>`).join("")}<button data-action="secondary" data-re-filters>Все фильтры</button></div>`;
+  return sectionFigures(section).filter(Boolean).map(([name,value],i)=>`<button type="button" class="market-stat" data-market-stat="${section}" data-index="${i}"><span>${display(name)}</span><strong data-link-label>${display(value)}</strong><i aria-hidden="true">›</i></button>`).join("");
+}
+function housingOverview(){
+  const listings=Array.from(publications.values(),rows=>rows[0]);
+  const prices=listings.filter(x=>Number(x.price)>0 && Number(x.area)>0).map(x=>x.price/x.area).sort((a,b)=>a-b);
+  const mid=Math.floor(prices.length/2), median=prices.length%2?prices[mid]:(prices[mid-1]+prices[mid])/2;
+  return `<div class="cover-summary"><div><small>Городов в подборке</small><strong>${new Set(listings.map(x=>x.city).filter(Boolean)).size}</strong></div>${prices.length?`<div><small>Медиана за м² в подборке</small><strong>${money(Math.round(median))}</strong></div>`:""}</div>`;
+}
+function sectionBanner(section) {
+  const title = section === "deposits" ? "Вклады банков" : nav[section];
+  return `<header class="market-cover cover-${section}"><h1>${display(title)}</h1>${section==="fx" ? fxConverter() : section==="realty" ? housingOverview() : `<div class="cover-figures">${figureList(section)}</div>`}${section==="metals" ? `<small class="metal-source">Цены Банка России на ${decimalDate(metadata.market.updated.metals,true)}</small>` : ""}<div class="cover-art" aria-hidden="true"><img alt="" decoding="async" src="${sectionMedia[section]}"></div></header>`;
+}
 
-async function loadChartForecast() {
-  const seq = chartState.seq;
-  chartState.forecastLoading = true;
-  chartState.forecastError = '';
-  chartState.forecast = null;
-  renderChartToolbar();
-  renderChartStage();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 90000);
+document.addEventListener("click",e=>{
+ const button=e.target.closest("[data-market-stat]");if(!button)return;
+ const section=button.dataset.marketStat,index=Number(button.dataset.index);
+ const reveal=el=>{if(!el)return;el.scrollIntoView({block:"nearest",behavior:matchMedia("(prefers-reduced-motion:reduce)").matches?"instant":"smooth"});el.focus({preventScroll:true})};
+ if(section==="fx"){const select=$("#convert-code");select.value=index?"EUR":"USD";select.dispatchEvent(new Event("change",{bubbles:true}));reveal($("#convert-value"));return}
+ if(section==="stocks"||section==="crypto"){const select=$("#market-sort");select.value=section==="stocks"?(index?"down":"up"):(index?"volume":"cap");select.dispatchEvent(new Event("change",{bubbles:true}));reveal($("#market-list button"));return}
+ if(section==="metals"){const tile=document.querySelector('.market-item[data-metal="'+(index?"XAG":"XAU")+'"]');tile?.click();return}
+ if(section==="deposits"){
+   if(index){reveal($("#dep-amount"));return}
+   const banks=[...new Set(deposits.items.map(x=>x.bank))];
+   showPanel("Вклады по банкам",'<div class="hero-bank-list">'+banks.map(bank=>{
+     const offers=deposits.items.filter(x=>x.bank===bank).sort((a,b)=>b.rate-a.rate);
+     const offer=offers[0];return '<button data-deposit="'+esc(offer.id)+'">'+brandSign("bank",bank,bank[0])+'<span><b>'+display(bank)+'</b><small>'+display(offer.name)+'</small></span><strong>'+fmt(offer.rate)+'%</strong></button>'
+   }).join("")+'</div>');return
+ }
+ if(section==="realty"){
+   const [label,amount]=sectionFigures("realty")[index];
+   showPanel(label,'<div class="housing-summary"><strong>'+display(amount)+'</strong><p>'+ (index?"Медианная стоимость квартиры по России. Половина квартир в выборке стоит дешевле этой суммы, половина — дороже.":"Средняя стоимость одного квадратного метра жилья в Москве.")+'</p><button data-action="primary" type="button" class="btn" data-re-filters>Подобрать квартиру</button></div>');
+ }
+});
+
+const preferenceKey = "monetka.dashboard.v1";
+const catalogs = {};
+function rebuildCatalogs() {
+  for (const key of Object.keys(marketSections)) {
+    if (key === "deposits" || key === "realty") {
+      const names = key === "deposits" ? deposits.items.map(d => d.bank) : realty.items.map(x => x.city);
+      catalogs[key] = [...new Set(names.filter(Boolean))].sort((a, b) => a.localeCompare(b, "ru")).map(s => [s, s]);
+    } else {
+      const t = listType[key];
+      catalogs[key] = t ? byType[t].map(x => [itemId(t, x), getName(t, x)]) : [];
+    }
+  }
+}
+rebuildCatalogs();
+const unique = list => [...new Set(list)];
+function defaultDashboard() {
+  return Object.keys(marketSections).map(key => ({
+    key, size: ["deposits","rate"].includes(key)?"square":"wide", visible: ["fx","deposits"].includes(key), ids: [...marketSections[key].defaults],
+    chart:key==="fx"?"USD":"",period:30,
+    periods: {}
+  }));
+}
+function canShowWidgetChart(w,id){
+  const type=listType[w.key];
+  if(type)return Boolean(getAsset(type, id) || historyFor(type+":"+id));
+  if(w.key==="rate")return id==="rate" && !!historyFor("rate:rate");
+  if(w.key==="realty"){
+    const listing=realty.items.find(x=>String(x.id)===id);
+    return Number(listing?.price)>0 && Number(listing?.pricePrev)>0;
+  }
+  return w.key==="deposits";
+}
+function availableCharts(w){
+  if(w.key==="rate")return canShowWidgetChart(w,"rate")?["rate"]:[];
+  const ids=w.key==="realty"
+    ? w.ids.flatMap(city=>realty.items.filter(x=>x.city===city).slice(0,3).map(x=>String(x.id)))
+    : w.ids;
+  return ids.filter(id=>canShowWidgetChart(w,id));
+}
+function normalizeWidget(widget) {
+  const chartIds = availableCharts(widget);
+  if(!chartIds.includes(widget.chart))widget.chart="";
+}
+function validPeriod(p) {
+  return [7,30,92].includes(p) || (p && typeof p.from === "string" && typeof p.to === "string" &&
+    /^\d{4}-\d\d-\d\d$/.test(p.from) && /^\d{4}-\d\d-\d\d$/.test(p.to) && p.from <= p.to);
+}
+function validWidth(n){return Number.isFinite(n) && n>=230 && n<=2400 ? n : 0}
+function loadDashboard() {
+  const base = defaultDashboard();
   try {
-    const res = await fetch('/api/forecast', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal: controller.signal,
-      body: JSON.stringify({ kind: chartState.kind, id: chartState.id, horizon: chartState.horizon }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `Ошибка ${res.status}`);
-    if (seq !== chartState.seq) return;
-    const atEnd = !chartState.points.length || chartState.view.end >= chartState.points.length - 1;
-    chartState.forecast = data;
-    chartState.forecastLoading = false;
-    if (atEnd) chartState.view = { start: 0, end: chartAllPoints().length - 1 };
-    renderChartToolbar();
-    renderChartStage();
-      updateChartSub();
-  } catch (err) {
-    if (seq !== chartState.seq) return;
-    chartState.forecastLoading = false;
-    chartState.forecastError = err.name === 'AbortError' ? 'AI-анализ не ответил вовремя.' : (err.message || 'Не удалось получить AI-анализ.');
-    renderChartStage();
-    } finally {
-    clearTimeout(timer);
+    const stored = JSON.parse(localStorage.getItem(preferenceKey));
+    if (Array.isArray(stored)) {
+      const keys = unique(stored.map(row => row?.key).filter(key => Object.hasOwn(marketSections,key)));
+      return [...keys,...base.map(w => w.key).filter(k => !keys.includes(k))].map(key => {
+        const original = base.find(w => w.key === key);
+        const row = stored.find(w => w?.key === key);
+        if (!row) return original;
+        const ids = Array.isArray(row.ids) ? unique(row.ids.filter(id => catalogs[key].some(([value]) => value === id))) : original.ids;
+        const chartIds=availableCharts({key,ids});
+        const chart=row.chartVisible===false?"":chartIds.includes(row.chart)?row.chart:row.chartVisible?chartIds[0]||"":"";
+
+        const periods = Object.fromEntries(chartIds.filter(id => validPeriod(row.periods?.[id])).map(id => [id,row.periods[id]]));
+        const w = {key,span:validSpan(row.span),openSpan:validSpan(row.openSpan),width:validWidth(row.width),openWidth:validWidth(row.openWidth),columns:[1,2,3,4].includes(row.columns)?row.columns:0,size:["wide","square"].includes(row.size)?row.size:original.size,visible: row.visible === true,ids,chart,period:validPeriod(row.period) ? row.period : 30,periods};
+        normalizeWidget(w);
+        return w;
+      });
+    }
+    const legacy = JSON.parse(localStorage.getItem("monetka.overview.quotes.v2"));
+    if (Array.isArray(legacy)) {
+      for (const w of base) {
+        if (w.key === "deposits") continue;
+        w.ids = catalogs[w.key].map(pair => pair[0]).filter(id => legacy.includes(id));
+        w.visible = w.key === "rate" ? legacy.includes("rate") : !!w.ids.length;
+        normalizeWidget(w);
+      }
+    }
+  } catch {}
+  return base;
+}
+const spans=[3,4,6,8,9,12];
+const spanNames=["¼","⅓","½","⅔","¾","Целиком"];
+let dashboard = loadDashboard();
+let draft = null;
+function followControl(key,id,mainAction=false) {
+  const w = dashboard.find(item => item.key === key);
+  const included = w.visible && w.ids.includes(id);
+  const label = key === "deposits" ? "Банк" : key === "realty" ? "Город" : "Актив";
+  return `<button type="button" class="follow-control" data-action="${mainAction && !included ? "primary" : "secondary"}" ${mainAction ? "data-main-follow" : ""} data-follow="${key}" data-follow-id="${esc(id)}" aria-pressed="${included}"><span aria-hidden="true">${included ? "★" : "☆"}</span>${included ? label+" в моём обзоре" : "Добавить "+label.toLowerCase()+" в обзор"}</button>`;
+}
+function attachFollow(key,id,anchor) {
+  anchor?.insertAdjacentHTML("afterend",followControl(key,id));
+}
+function persistDashboard() {
+  try { localStorage.setItem(preferenceKey,JSON.stringify(dashboard)); } catch {}
+}
+function applyVisibleOrder(widgets,keys){
+  const items=new Map(widgets.map(w=>[w.key,w]));
+  let i=0;
+  widgets.splice(0,widgets.length,...widgets.map(w=>w.visible?items.get(keys[i++]):w));
+}
+const layoutMotion=new WeakMap();
+function widgetRects(grid) {
+  return new Map(Array.from(grid?.querySelectorAll(":scope > .watch-widget")||[],card=>[card.dataset.widget,card.getBoundingClientRect()]));
+}
+function animateLayout(grid,before,reveal=false,skip=null) {
+  if(!grid || reduced())return;
+  for(const card of grid.querySelectorAll(":scope > .watch-widget")){
+    if(card===skip)continue;
+    const old=before.get(card.dataset.widget);
+    if(!old)continue;
+    layoutMotion.get(card)?.cancel();
+    const now=card.getBoundingClientRect(), x=old.left-now.left, y=old.top-now.top;
+    const right=reveal?Math.max(0,now.width-old.width):0, bottom=reveal?Math.max(0,now.height-old.height):0;
+    if(Math.abs(x)+Math.abs(y)+right+bottom<2)continue;
+    const from={transform:`translate(${x}px,${y}px)`},to={transform:"none"};
+    if(right || bottom){
+      from.clipPath=`inset(0 ${right}px ${bottom}px 0 round 20px)`;
+      to.clipPath="inset(0 round 20px)";
+    }
+    layoutMotion.set(card,card.animate([from,to],{duration:reveal?280:200,easing:"cubic-bezier(.2,.75,.2,1)"}));
   }
 }
+// Measure in card coordinates so a moving widget and its contents can animate independently.
+const quoteParts=[".overview-name",".readout",".chart-caption",".row-chart-toggle"];
+const quoteMotion=new WeakMap();
+function quotePositions(card,stop=false){
+  const origin=card.getBoundingClientRect(), positions=new Map();
+  for(const item of card.querySelectorAll(".overview-item")){
+    const parts=quoteParts.map(selector=>{
+      const el=item.querySelector(selector);
+      if(!el)return null;
+      if(stop)quoteMotion.get(el)?.cancel();
+      const box=el.getBoundingClientRect();
+      return {el,x:box.left-origin.left,y:box.top-origin.top,width:box.width,height:box.height};
+    });
+    positions.set(item.dataset.quoteId,parts);
+  }
+  return positions;
+}
+function animateQuotes(card,before){
+  if(!before)return;
+  for(const [id,parts] of quotePositions(card,true)){
+    const old=before.get(id);
+    if(!old)continue;
+    parts.forEach((part,i)=>{
+      const prior=old[i];
+      if(!part?.width || !part.height || !prior?.width || !prior.height)return;
+      const {el,x,y,width,height}=part;
+      const price=el.classList.contains("readout");
+      const scale=price?prior.height/height:1;
+      const right=price && getComputedStyle(el).textAlign==="right";
+      const dx=prior.x-x+(right?prior.width-width:0),dy=prior.y-y+(prior.height-height)/2;
+      if(Math.abs(dx)+Math.abs(dy)<.5 && Math.abs(1-scale)<.01)return;
+      const origin=right?"right center":"left center";
+      quoteMotion.set(el,el.animate([
+        {transformOrigin:origin,transform:`translate(${dx}px,${dy}px) scale(${scale})`},
+        {transformOrigin:origin,transform:"none"}
+      ],{duration:280,easing:"cubic-bezier(.2,.75,.2,1)"}));
+    });
+  }
+}
+function validSpan(n){return Number.isInteger(n) && n>=2 && n<=12?n:0}
+function snapTargets(grid,start){
+  const gap=parseFloat(getComputedStyle(grid).columnGap)||0, step=(grid.clientWidth+gap)/12;
+  const origin=Math.round(start/step);
+  const widths=new Set([...spans,...spans.map(end=>end-origin).filter(n=>n>=2 && n*step-gap>=220)]);
+  return Array.from(widths,span=>({span,width:step*span-gap}));
+}
+function closestTarget(targets,width){
+  return targets.reduce((best,t)=>Math.abs(t.width-width)<Math.abs(best.width-width)?t:best);
+}
+function bestSpan(grid,width){
+  return closestTarget(snapTargets(grid,0),width).span;
+}
+function setCardSpan(card,n){
+  card.style.setProperty("--widget-width",`calc(${n/12*100}% - var(--overview-gap) * ${1-n/12})`);
+}
+function nextChartSpan(span){return span>6?span:spans.find(n=>n>span)||12}
+function minimumCardSpan(grid){
+  const gap=parseFloat(getComputedStyle(grid).columnGap)||0;
+  return Math.max(2,Math.ceil(12*(212+gap)/(grid.clientWidth+gap)));
+}
+function fitOverview(grid){
+  if(grid.hasAttribute("data-handling"))return;
+  const cards=[...grid.querySelectorAll(":scope > .watch-widget")];
+  const base=cards.map(card=>Number(card.dataset.span)||(Number(card.dataset.width)?bestSpan(grid,Number(card.dataset.width)):Number(card.dataset.columns)*3||4));
+  const open=cards.map(card=>card.dataset.chartOpen==="true");
+  const fixed=cards.map((card,i)=>open[i]?Number(card.dataset.openSpan):0);
+  const widths=base.map((value,i)=>fixed[i]||(open[i]?nextChartSpan(value):value));
+  const min=minimumCardSpan(grid);
+  // Pack each original row independently. Explicit sizes and open charts are protected.
+  for(let first=0;first<cards.length;){
+    let end=first,used=0,desired=0,capacity=0;
+    while(end<cards.length && used+(fixed[end]||base[end])<=12){
+      used+=fixed[end]||base[end];
+      desired+=widths[end];
+      if(!open[end])capacity+=Math.max(0,widths[end]-min);
+      end++;
+    }
+    let excess=desired-12;
+    if(excess>0 && excess<=capacity){
+      while(excess--){
+        let largest=-1;
+        for(let i=first;i<end;i++)if(!open[i] && widths[i]>min && (largest<0||widths[i]>widths[largest]))largest=i;
+        widths[largest]--;
+      }
+    }
+    first=end;
+  }
+  cards.forEach((card,i)=>setCardSpan(card,widths[i]));
+}
+// Starting from the captured row on each move lets a reversed gesture restore every neighbour.
+function resizeRow(original,index,edge,wanted,minimum){
+  const widths=original.slice(),delta=wanted-original[index];
+  const next=index+edge;
+  widths[index]=wanted;
+  if(delta<=0){
+    if(next>=0 && next<widths.length)widths[next]-=delta;
+    return widths;
+  }
+  const total=original.reduce((a,b)=>a+b,0);
+  let last=widths.length-1,occupied=total+delta;
+  if(edge>0){
+    // Return a displaced card to its own preferred width on the following row.
+    let capacity=0;
+    for(let i=next;i<=last;i++)capacity+=Math.max(0,original[i]-minimum);
+    while(last>index && occupied-capacity>12){
+      occupied-=original[last];capacity-=Math.max(0,original[last]-minimum);last--;
+    }
+  }
+  let required=edge<0?delta:Math.max(0,occupied-12);
+  for(let i=next;required>0 && i>=0 && i<=last;i+=edge){
+    const give=Math.min(required,Math.max(0,widths[i]-minimum));
+    widths[i]-=give;required-=give;
+  }
+  if(edge<0 && required>0){
+    const prefix=original.slice(0,index).reduce((a,b)=>a+b,0);
+    if(prefix+wanted>12){
+      for(let i=0;i<index;i++)widths[i]=original[i];
+    }else widths[index]-=required;
+  }
+  return widths;
+}
+window.addEventListener("resize",()=>{const grid=main.querySelector(".widget-grid[data-packed]");if(grid)fitOverview(grid)});
+// Group the dragged card's possible insertion positions by the flex row it will actually occupy.
+function widgetDropRows(grid,cards,card){
+  const gap=parseFloat(getComputedStyle(grid).columnGap)||0;
+  const width=grid.getBoundingClientRect().width,dragWidth=parseFloat(getComputedStyle(card).width);
+  const others=cards.filter(el=>el!==card);
+  const rows=new Map();
+  let left=0,row=0;
+  for(let index=0;index<=others.length;index++){
+    const wraps=left>0 && left+dragWidth>width+.25;
+    const targetRow=row+Number(wraps);
+    if(!rows.has(targetRow))rows.set(targetRow,[]);
+    rows.get(targetRow).push({index,center:(wraps?0:left)+dragWidth/2});
+    if(index===others.length)break;
+    const nextWidth=parseFloat(getComputedStyle(others[index]).width);
+    if(left>0 && left+nextWidth>width+.25){row++;left=0}
+    left+=nextWidth+gap;
+  }
+  return [...rows].map(([number,slots])=>({number,slots}));
+}
+// Enter the next row with a short gesture. Further rows follow the physical travel distance.
+function rowAfterDrag(tops,home,previous,travel){
+  const step=Math.sign(travel);
+  if(!step)return home;
+  let row=home;
+  while(row+step>=0 && row+step<tops.length){
+    const returning=(previous-row)*step>0;
+    const threshold=Math.abs(tops[row]-tops[home])+(returning?12:24);
+    if(Math.abs(travel)<threshold)break;
+    row+=step;
+  }
+  return row;
+}
+const singleColumnOverview=matchMedia("(max-width:650px)");
+function bindWidgetGestures(grid,widgets){
+  let drag;
+  const controls="a,button,input,select,label,textarea,dialog,.watch-chart,[role=slider]";
+  const edge=(rect,x)=>singleColumnOverview.matches?0:x>=rect.right-12?1:x<=rect.left+12 && rect.left>grid.getBoundingClientRect().left+2?-1:0;
+  function drawGuides(d){
+    const bounds=grid.getBoundingClientRect(), w=grid.clientWidth,h=grid.clientHeight;
+    const columns=new Set([0,w]),rows=new Set([0,h]),active=[];
+    const box=d.card.getBoundingClientRect(), left=box.left-bounds.left,right=box.right-bounds.left;
+    if(!singleColumnOverview.matches){
+      const origin=d.edge?(d.edge>0?left:right):0;
+      for(const t of d.targets){
+        const x=origin+(d.edge<0?-1:1)*t.width;
+        if(x>0 && x<w)columns.add(Math.round(x));
+      }
+    }
+    for(const card of grid.querySelectorAll(":scope > .watch-widget")){
+      rows.add(card.offsetTop);
+      if(!d.edge)columns.add(card.offsetLeft);
+    }
+    const vertical=x=>"M"+x+" 0V"+h, horizontal=y=>"M0 "+y+"H"+w;
+    for(const x of columns){
+      if((d.edge>=0 && Math.abs(x-right)<2) || (d.edge<=0 && Math.abs(x-left)<2))active.push(vertical(x));
+    }
+    if(!d.edge && d.previewIndex!==d.homeIndex){
+      active.push(horizontal(d.card.offsetTop),vertical(d.card.offsetLeft));
+    }
+    d.guides.firstElementChild.setAttribute("d",[...Array.from(columns,vertical),...Array.from(rows,horizontal)].join(" "));
+    d.guides.lastElementChild.setAttribute("d",active.join(" "));
+  }
+  function start(d){
+    if(drag!==d||!grid.isConnected)return;
+    d.active=true;grid.setPointerCapture(d.id);
+    d.cards=[...grid.querySelectorAll(":scope > .watch-widget")];
+    d.slots=d.cards.map(card=>({left:card.offsetLeft,top:card.offsetTop,width:card.offsetWidth,height:card.offsetHeight}));
+    d.homeIndex=d.previewIndex=d.cards.indexOf(d.card);
+    d.clientX=d.x;d.clientY=d.y;
+    if(!d.edge){
+      d.rows=widgetDropRows(grid,d.cards,d.card);
+      d.homeRow=d.rows.findIndex(row=>row.slots.some(slot=>slot.index===d.homeIndex));
+      const tops=[...new Set(d.slots.map(slot=>slot.top))];
+      d.rowTops=d.rows.map(row=>tops[row.number]??(tops.at(-1)+d.card.offsetHeight));
+    }
+    const selection=window.getSelection();
+    if(selection?.rangeCount && selection.containsNode(grid,true))selection.removeAllRanges();
+    d.card.getAnimations().forEach(a=>a.cancel());
+    d.card.classList.add(d.edge?"sizing-card":"moving-card");
+    d.targets=snapTargets(grid,0);
+    d.guides=document.createElementNS("http://www.w3.org/2000/svg","svg");
+    d.guides.classList.add("layout-guides");d.guides.setAttribute("aria-hidden","true");
+    d.guides.innerHTML='<path/><path class="aligned-guide"/>';
+    if(d.edge){
+      for(const card of d.cards)layoutMotion.get(card)?.cancel();
+      const gap=parseFloat(getComputedStyle(grid).columnGap)||0;
+      d.step=(grid.clientWidth+gap)/12;
+      d.row=d.cards.filter((card,i)=>d.slots[i].top===d.slots[d.homeIndex].top);
+      d.rowIndex=d.row.indexOf(d.card);
+      d.original=d.row.map(card=>Math.round((card.getBoundingClientRect().width+gap)/d.step));
+      const origin=d.original.slice(0,d.rowIndex).reduce((a,b)=>a+b,0);
+      d.maximum=d.edge>0?12-origin:origin+d.original[d.rowIndex];
+      d.neighbourMin=minimumCardSpan(grid);
+      d.minimum=Math.min(d.original[d.rowIndex],d.neighbourMin);
+      d.targets=Array.from({length:d.maximum-d.minimum+1},(_,i)=>({span:i+d.minimum,width:(i+d.minimum)*d.step-gap}));
+    }
+    grid.append(d.guides);drawGuides(d);
+  }
+  function moveCard(d){
+    const dx=d.clientX-d.x,dy=d.clientY-d.y+scrollY-d.scroll;
+    const slot=d.slots[d.homeIndex],length=Math.hypot(dx,dy);
+    // Compare the leading edge against the original slots. Animated neighbours never become moving targets.
+    const project=(delta,size)=>length?delta/length*Math.max(0,size/2-12):0;
+    const x=slot.left+slot.width/2+dx+project(dx,slot.width);
+    const y=slot.top+slot.height/2+dy+project(dy,slot.height);
+    let index=d.previewIndex;
+    d.vertical=Math.abs(dy)>Math.abs(dx)*(d.vertical ? .75 : 1.15);
+    if(d.vertical){
+      const previous=d.rows.findIndex(row=>row.slots.some(slot=>slot.index===index));
+      const row=rowAfterDrag(d.rowTops,d.homeRow,previous,dy);
+      const center=slot.left+slot.width/2+dx;
+      const candidates=d.rows[row].slots;
+      const preferred=candidates.find(p=>p.index===(row===d.homeRow?d.homeIndex:index)) || candidates[0];
+      index=candidates.reduce((best,p)=>Math.abs(p.center-center)<Math.abs(best.center-center)?p:best,preferred).index;
+      if(d.rows.length===1 && Math.abs(dy)>=(d.previewIndex===d.homeIndex?24:12)){
+        index=Math.max(0,Math.min(d.cards.length-1,d.homeIndex+Math.sign(dy)));
+      }
+    }else{
+      const distance=r=>{
+        const gapX=Math.max(r.left-x,0,x-r.left-r.width);
+        const pointGapY=Math.max(r.top-y,0,y-r.top-r.height);
+        const gapY=Math.max(r.top-slot.top-dy-slot.height,0,slot.top+dy-r.top-r.height)+Math.min(12,pointGapY*.06);
+        return Math.hypot(gapX,gapY);
+      };
+      for(let i=0;i<d.slots.length;i++){
+        if(distance(d.slots[i])+5<distance(d.slots[index]))index=i;
+      }
+    }
+    if(index!==d.previewIndex){
+      const before=widgetRects(grid);
+      const others=d.cards.filter(card=>card!==d.card);
+      grid.insertBefore(d.card,others[index]||d.guides);
+      d.previewIndex=index;
+      animateLayout(grid,before,false,d.card);
+    }
+    d.card.style.translate=`${dx+slot.left-d.card.offsetLeft}px ${dy+slot.top-d.card.offsetTop}px`;
+    drawGuides(d);
+  }
+  function scrollAtEdge(d){
+    d.frame=0;
+    if(drag!==d||!grid.isConnected)return;
+    const speed=d.clientY<54?-Math.ceil((54-d.clientY)/5):d.clientY>innerHeight-54?Math.ceil((d.clientY-innerHeight+54)/5):0;
+    if(!speed)return;
+    const old=scrollY;window.scrollBy(0,Math.max(-18,Math.min(18,speed)));
+    if(scrollY!==old){moveCard(d);d.frame=requestAnimationFrame(()=>scrollAtEdge(d))}
+  }
+  function drop(e,cancel){
+    if(!drag||e.pointerId!==drag.id)return;
+    const d=drag;drag=null;clearTimeout(d.timer);cancelAnimationFrame(d.frame);
+    grid.removeAttribute("data-handling");d.guides?.remove();
+    window.removeEventListener("blur",cancelGesture);
+    window.removeEventListener("keydown",escapeGesture);
+    if(grid.hasPointerCapture(d.id))grid.releasePointerCapture(d.id);
+    if(!d.active)return;
+    const before=widgetRects(grid);
+    d.card.classList.remove("moving-card","sizing-card");d.card.style.removeProperty("translate");
+    if(!cancel && d.edge && d.finalWidths && d.finalWidths.some((n,i)=>n!==d.original[i])){
+      d.row.forEach((card,i)=>{
+        const open=card.dataset.chartOpen==="true";
+        const key=open?"openSpan":"span",value=d.finalWidths[i];
+        const widget=widgets.find(w=>w.key===card.dataset.widget);
+        card.dataset[key]=value;widget[key]=value;
+      });
+    }else if(!d.edge && d.previewIndex!==d.homeIndex){
+      if(cancel)grid.insertBefore(d.card,d.cards[d.homeIndex+1]||null);
+      else applyVisibleOrder(widgets,[...grid.querySelectorAll(":scope > .watch-widget")].map(el=>el.dataset.widget));
+    }
+    fitOverview(grid);if(!cancel)persistDashboard();
+    if(!cancel && d.edge && d.finalWidths){
+      const rect=d.card.getBoundingClientRect();
+      if(rect.top>innerHeight-60 || rect.bottom<60)d.card.scrollIntoView({block:"start",behavior:"instant"});
+    }
+    if(!d.edge)animateLayout(grid,before);
+  }
+  function cancelGesture(){if(drag)drop({pointerId:drag.id},true)}
+  function escapeGesture(e){if(e.key==="Escape")cancelGesture()}
+  grid.addEventListener("selectstart",e=>{if(drag)e.preventDefault()});
+  grid.addEventListener("pointerdown",e=>{
+    const card=e.target.closest(".watch-widget");
+    const handle=e.target.closest(".widget-grip");
+    if(drag||!card||!e.isPrimary||e.button!==0||(handle && e.pointerType==="touch")||(!handle && e.target.closest(controls)))return;
+    const r=card.getBoundingClientRect(), touch=e.pointerType==="touch";
+    if(!touch)e.preventDefault();
+    grid.setAttribute("data-handling","");
+    window.addEventListener("blur",cancelGesture);
+    window.addEventListener("keydown",escapeGesture);
+    const d=drag={id:e.pointerId,card,x:e.clientX,y:e.clientY,
+      scroll:scrollY,edge:touch||handle?0:edge(r,e.clientX),touch,handle};
+    if(touch && !handle)d.timer=setTimeout(()=>start(d),1000);
+    else if(!handle)grid.setPointerCapture(d.id);
+  });
+  grid.addEventListener("pointermove",e=>{
+    const d=drag;
+    if(!d){
+      const card=e.target.closest(".watch-widget");
+      if(card && e.pointerType==="mouse")card.style.cursor=e.target.closest(controls)?"":edge(card.getBoundingClientRect(),e.clientX)?"ew-resize":"grab";
+      return;
+    }
+    if(e.pointerId!==d.id)return;
+    const dx=e.clientX-d.x,dy=e.clientY-d.y;
+    if(!d.active){
+      if(Math.hypot(dx,dy)<5)return;
+      if(d.touch && !d.handle){drop(e,true);return}
+      start(d);
+    }
+    if(d.edge){
+      const start=d.original[d.rowIndex];
+      const raw=Math.min(d.maximum,Math.max(d.minimum,start+d.edge*dx/d.step));
+      const snap=Math.round(raw);
+      const shown=Math.abs(raw-snap)*d.step<8?snap:raw;
+      const widths=resizeRow(d.original,d.rowIndex,d.edge,shown,d.neighbourMin);
+      widths.forEach((width,i)=>setCardSpan(d.row[i],width));
+      d.finalWidths=resizeRow(d.original,d.rowIndex,d.edge,snap,d.neighbourMin);
+    }else{
+      d.clientX=e.clientX;d.clientY=e.clientY;
+      moveCard(d);
+      if(!d.frame)d.frame=requestAnimationFrame(()=>scrollAtEdge(d));
+      return;
+    }
+    drawGuides(d);
+  });
+  grid.addEventListener("touchmove",e=>{if(drag?.touch && drag.active && e.cancelable)e.preventDefault()},{passive:false});
+  grid.addEventListener("contextmenu",e=>{if(drag?.touch)e.preventDefault()});
+  grid.addEventListener("pointerup",e=>drop(e,false));grid.addEventListener("pointercancel",e=>drop(e,true));
+  grid.addEventListener("lostpointercapture",e=>{if(e.target===grid)drop(e,true)});
+}
+function dashboardHeading() {
+  return `<header class="dashboard-head"><h1>Мой обзор</h1><div class="arr-actions"><button data-action="secondary" class="quiet customize" data-settings>${svgIcon("settings")}Управлять блоками</button></div></header>`;
+}
+const moveHandleIcon='<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" aria-hidden="true"><path d="M2.5 6h11m-11 4h11"/></svg>';
+function orderSteps(title){
+  return `<button data-action="text" type="button" data-order-step="-1" title="Выше" aria-label="Поднять блок «${title}»">↑</button><button data-action="text" type="button" data-order-step="1" title="Ниже" aria-label="Опустить блок «${title}»">↓</button>`;
+}
+function bindOrderList(list,status,onOrder,scroller=document.scrollingElement){
+  function updateSteps(){
+    for(const row of list.children){
+      row.querySelector('[data-order-step="-1"]').disabled=!row.previousElementSibling;
+      row.querySelector('[data-order-step="1"]').disabled=!row.nextElementSibling;
+    }
+  }
+  function place(row,before){
+    if(before===row||row.nextElementSibling===before)return;
+    list.insertBefore(row,before);
+    const keys=Array.from(list.children,el=>el.dataset.orderKey);
+    onOrder(keys);updateSteps();
+    status.textContent=marketSections[row.dataset.orderKey].title+" · "+(keys.indexOf(row.dataset.orderKey)+1)+" из "+keys.length;
+  }
+  updateSteps();
+  list.onclick=e=>{
+    const btn=e.target.closest("[data-order-step]");if(!btn||btn.disabled)return;
+    const row=btn.closest("li");
+    place(row,btn.dataset.orderStep==="-1"?row.previousElementSibling:row.nextElementSibling.nextElementSibling);
+    (btn.disabled?row.querySelector("[data-order-step]:not(:disabled)"):btn).focus({preventScroll:true});
+    row.scrollIntoView({block:"nearest"});
+  };
+  let gesture;
+  function destination(g,y){
+    const dy=y-g.start+scroller.scrollTop-g.scroll;
+    g.index=rowAfterDrag(g.tops,g.home,g.index,dy);
+    return g.others[g.index]||null;
+  }
+  function track(){
+    const g=gesture;if(!g||!list.isConnected||!list.getClientRects().length)return;
+    const bounds=scroller===document.scrollingElement?{top:0,bottom:innerHeight}:scroller.getBoundingClientRect();
+    const edge=48;
+    if(g.y<bounds.top+edge||g.y>bounds.bottom-edge)scroller.scrollTop+=g.y<bounds.top+edge?-8:8;
+    const dy=g.y-g.start+scroller.scrollTop-g.scroll;
+    g.row.style.translate="0 "+dy+"px";
+    const before=destination(g,g.y);
+    if(before!==g.before){
+      list.querySelector("[data-insert]")?.removeAttribute("data-insert");
+      const marker=before||list.lastElementChild;
+      if(before!==g.row.nextElementSibling)marker.dataset.insert=before?"before":"after";
+      g.before=before;
+    }
+    g.frame=requestAnimationFrame(track);
+  }
+  for(const handle of list.querySelectorAll(".order-handle")){
+    handle.addEventListener("touchstart",e=>e.preventDefault(),{passive:false});
+  }
+  list.onpointerdown=e=>{
+    const handle=e.target.closest(".order-handle");if(!handle||gesture||!e.isPrimary||e.button!==0)return;
+    e.preventDefault();const row=handle.closest("li");
+    const items=[...list.children],home=items.indexOf(row);
+    gesture={id:e.pointerId,row,start:e.clientY,y:e.clientY,scroll:scroller.scrollTop,before:row.nextElementSibling,
+      home,index:home,tops:items.map(el=>el.offsetTop),others:items.filter(el=>el!==row)};
+    list.setPointerCapture(e.pointerId);row.classList.add("in-hand");
+  };
+  list.onpointermove=e=>{
+    if(gesture?.id!==e.pointerId)return;
+    gesture.y=e.clientY;
+    if(!gesture.frame && Math.abs(gesture.y-gesture.start)>3)gesture.frame=requestAnimationFrame(track);
+  };
+  function finish(e,save){
+    if(gesture?.id!==e.pointerId)return;
+    const g=gesture;gesture=null;cancelAnimationFrame(g.frame);
+    g.row.classList.remove("in-hand");g.row.style.removeProperty("translate");
+    list.querySelector("[data-insert]")?.removeAttribute("data-insert");
+    if(list.hasPointerCapture(g.id))list.releasePointerCapture(g.id);
+    if(save && Math.abs(e.clientY-g.start+scroller.scrollTop-g.scroll)>3)place(g.row,destination(g,e.clientY));
+  }
+  list.onpointerup=e=>finish(e,true);
+  list.onpointercancel=list.onlostpointercapture=e=>finish(e,false);
+}
+main.addEventListener("click",e=>{if(e.target.closest(".widget-grip"))settings()});
+function watchRow(w,id,attr,title,subtitle,thumb,price,note="") {
+  const canChart=canShowWidgetChart(w,id);
+  const open=canChart && w.chart===id;
+  const plot=open && widgetPlot(w,id);
+  const action=(open?"Скрыть график":"Показать график")+" · "+title;
+  return `<div class="overview-item" data-quote-id="${esc(id)}" data-open="${!!open}"><div class="overview-line">
+    <button class="overview-quote" ${attr}><span class="overview-name"><span class="overview-icon">${thumb}</span><span><b data-link-label>${display(title)}</b><small>${display(subtitle)}</small></span></span>
+    <span class="overview-price"><b class="readout">${price}</b><small class="chart-caption">${note}</small></span></button>
+    ${canChart?`<button data-action="text" class="row-chart-toggle" type="button" data-toggle-chart="${w.key}" data-chart-id="${esc(id)}" aria-label="${esc(action)}" title="${esc(action)}" aria-expanded="${!!open}"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="${open?"M5 12l5-5 5 5":"M2 14l5-5 4 2.5 7-7"}"/></svg></button>`:""}</div>
+    ${open?`<div class="watch-chart inline-chart" id="${plot.host}"></div>`:""}</div>`;
+}
+function marketWatchRows(w) {
+  const t = listType[w.key];
+  return w.ids.map(id => {
+    const x = getAsset(t,id);
+    if (!x) return "";
+    const symbol = x.ticker || x.symbol || x.code;
+    const source=w.chart===id && t==="fx" && histories[t+":"+id]?" · Курс ЦБ":"";
+    return watchRow(w,id,`data-asset="${esc(t+":"+id)}"`,getName(t,x),(symbol === getName(t,x) ? "" : symbol)+source,tokenFor(t,x),getValue(t,x),change(dailyPercent(t,x)));
+  }).join("");
+}
+function bankWatchRows(w) {
+  return w.ids.map(bank => {
+    const d = deposits.items.filter(d => d.bank === bank && finite(d.rate) && (!d.currency || d.currency === "RUB")).sort((a,b) => b.rate - a.rate)[0];
+    return d ? watchRow(w,bank,`data-deposit="${esc(d.id)}"`,bank,d.name,brandSign("bank",bank,bank[0]),fmt(d.rate)+"%",display(termText(d.termText))) : "";
+  }).join("");
+}
+function realtyWatchRows(w) {
+  return w.ids.map(city => {
+    const listings = realty.items.filter(x => x.city === city);
+    return `<div class="city-watch"><strong>${display(city)}</strong><div>${listings.slice(0,3).map(x =>
+      watchRow(w,String(x.id),`data-realty="${esc(x.id)}"`,propertyName(x),x.address,propertyPhoto(x),money(x.price))).join("")}</div></div>`;
+  }).join("");
+}
+const widgetHref = key => key === "rate" ? "deposits" : key;
+function widgetPlot(w,id){
+  const suffix=w.key+"-"+availableCharts(w).indexOf(id);
+  return {id,widget:w,key:(listType[w.key]||w.key)+":"+id,scope:"dash-"+suffix,host:"plot-"+suffix,period:w.periods[id]||w.period};
+}
+function widgetPlots(w){return w.visible && w.chart && canShowWidgetChart(w,w.chart)?[widgetPlot(w,w.chart)]:[]}
+function setWidgetChart(w,id){
+  if(id && !w.chart)w.openSpan=w.openWidth=0;
+  w.chart=id;
+}
+function chartChoices(w){
+  const t=listType[w.key];
+  return availableCharts(w).map(id=>[id,t?getName(t,getAsset(t,id)):w.key==="realty"?propertyName(realty.items.find(x=>String(x.id)===id)):w.key==="rate"?"Ключевая ставка":id]);
+}
+function paintWidgetChart(w,plot) {
+  const host=document.getElementById(plot.host);
+  if(!host)return;
+  const h=historyFor(plot.key);
+  if(h){drawChart(host,h,plot.period,plot.scope);return}
+  if(listType[w.key]){
+    host.innerHTML='<p class="empty">Загружаем график…</p>';
+    Promise.all([
+      ensureHistory(plot.key),
+      w.key==="crypto" && state.cryptoUnit!=="USD" ? ensureHistory("fx:USD") : Promise.resolve(),
+    ]).then(() => {
+      if (!host.isConnected) return;
+      const loaded = historyFor(plot.key);
+      if (loaded) drawChart(host, loaded, plot.period, plot.scope);
+      else host.innerHTML='<p class="empty">История пока недоступна</p>';
+    });
+    return;
+  }
+  if(w.key==="deposits"){
+    const offers=deposits.items.filter(d=>d.bank===plot.id && finite(d.rate) && (!d.currency || d.currency==="RUB")).sort((a,b)=>b.rate-a.rate);
+    const max=offers[0]?.rate || 1;
+    host.innerHTML=`<div class="bank-bars">${offers.map(d=>`<a href="#/deposits/${encodeURIComponent(d.id)}"><span data-link-label>${display(d.name)}</span><b>${fmt(d.rate)}%</b><i style="width:${Math.max(0,d.rate/max*100)}%"></i></a>`).join("") || "<small>Ставки пока недоступны</small>"}</div>`;
+  }else if(w.key==="realty"){
+    const x=realty.items.find(row=>String(row.id)===plot.id);
+    host.innerHTML=x ? propertyPriceChart(x) : "";
+  }
+}
+function dashboardWidget(w,widgets=dashboard) {
+  const def = marketSections[w.key], isMarket = !!listType[w.key];
+  const rows = isMarket ? marketWatchRows(w) : w.key === "deposits" ? bankWatchRows(w) : w.key === "realty" ? realtyWatchRows(w) :
+    watchRow(w,"rate","data-key-rate","Ставка ЦБ","На "+decimalDate(deposits.keyRate.meta.updated,true),"₽",fmt(deposits.keyRate.value)+"%");
+  const open=widgetPlots(w).length>0;
+  return `<section class="watch-widget" data-span="${w.span||0}" data-open-span="${w.openSpan||0}" data-columns="${w.columns||0}" data-width="${w.width||0}" data-open-width="${w.openWidth||0}" data-chart-open="${open}" data-size="inline" data-widget="${w.key}">
+    <header class="overview-heading"><div><h2><a href="${link(widgetHref(w.key))}" aria-label="${w.key==="rate"?"Ключевая ставка · перейти к вкладам":def.title}">${def.title}</a></h2><p>${def.subject}</p></div>
+    <div class="overview-actions"><button data-action="text" class="widget-grip" type="button" title="Управлять блоками" aria-label="Управлять блоками · ${def.title}">${moveHandleIcon}</button></div></header>
+    <div class="overview-items">${rows || `<button data-action="secondary" class="add-choices" data-settings="${w.key}">Выбрать ${choiceNoun(w.key)}</button>`}</div></section>`;
+}
+function home() {
+  const active = dashboard.filter(w => w.visible);
+  return dashboardHeading() + (active.length ? `<div class="widget-grid">${active.map(w=>dashboardWidget(w,active)).join("")}</div>` :
+    '<div class="empty-overview"><h2>Что будем отслеживать?</h2><p>Выберите разделы для своего обзора.</p><button data-action="primary" class="btn" data-settings>Добавить блоки</button></div>');
+}
+function refreshDashboard() {
+  const before=widgetRects(main.querySelector(".widget-grid"));
+  main.innerHTML = home();
+  renderDashboardCharts();
+  animateLayout(main.querySelector(".widget-grid"),before,true);
+  syncSegments(true);
+}
+function renderDashboardCharts(widgets=dashboard) { const grid=main.querySelector(".widget-grid"); if(grid){grid.dataset.packed="";fitOverview(grid);bindWidgetGestures(grid,widgets)}
+  for (const w of widgets) {
+    for (const plot of widgetPlots(w)) paintWidgetChart(w,plot);
+  }
+}
+function saveDashboardPeriod(scope, period) {
+  for (const w of dashboard) {
+    const plot = widgetPlots(w).find(p => p.scope === scope);
+    if (!plot) continue;
+    plot.widget.periods[plot.id] = period;
+    persistDashboard();
+    return {w,plot};
+  }
+}
+function setDashboardPeriod(scope,period) {
+  const selected = saveDashboardPeriod(scope,period);
+  if (selected) drawChart(document.getElementById(selected.plot.host),historyFor(selected.plot.key),period,scope);
+}
+function choiceNoun(key) {
+  return ({deposits:"банки",realty:"города",fx:"валюты",stocks:"акции",metals:"металлы",crypto:"монеты"})[key];
+}
+let editedWidget="";
+singleColumnOverview.addEventListener("change",event=>{
+  const fieldset=dialog.querySelector("[data-width-setting]");
+  if(fieldset)fieldset.disabled=event.matches;
+});
+function widgetEditor(w){
+  const def=marketSections[w.key],pairs=catalogs[w.key],charts=availableCharts(w);
+  const title=w.key==="deposits"?"Банки":w.key==="realty"?"Города":"Активы";
+  const choices=pairs.map(([id,name])=>`<label class="manager-option"><input type="checkbox" data-choice-id="${esc(id)}" ${w.ids.includes(id)?"checked":""}><span>${esc(name)}</span></label>`).join("");
+  const grid=main.querySelector(".widget-grid");
+  const base=w.span||(w.width && grid?bestSpan(grid,w.width):w.columns*3||4);
+  const widthOptions=[...new Set([...spans,base])].sort((a,b)=>a-b);
+  const widths=widthOptions.map(n=>`<button type="button" data-manager-width="${n}" aria-pressed="${n===base}"><i aria-hidden="true"><i style="width:${n/12*100}%"></i></i>${n===12?"Вся":spanNames[spans.indexOf(n)]||n+"/12"}</button>`).join("");
+  const active=draft.filter(item=>item.visible),pos=active.indexOf(w);
+  return `<section class="manager-editor" data-editor="${w.key}"><button data-action="text" type="button" class="manager-back" data-manager-back>‹ Все блоки</button>
+    <header><span class="manager-symbol">${svgIcon(w.key)}</span><div><h3>${def.title}</h3><small>${def.subject}</small></div></header>
+    ${pairs.length?`<fieldset><legend>${title}</legend>${pairs.length>8?'<input class="manager-query" type="search" aria-label="Поиск по списку" placeholder="Поиск по списку">':""}<div class="manager-options">${choices}</div><small data-no-choices hidden>Ничего не найдено</small></fieldset>`:""}
+    <fieldset data-width-setting ${singleColumnOverview.matches?"disabled":""}><legend>Ширина блока</legend><div class="manager-widths">${widths}</div><p class="manager-width-note">На телефоне блок занимает всю ширину.</p></fieldset>
+    ${charts.length?`<label class="field">График в блоке<select data-manager-chart><div class="picker-options">${options([["","Свёрнут"],...chartChoices(w)],w.chart)}</div></select></label>`:""}
+    <div class="manager-order"><button data-action="text" data-shift="-1" ${pos===0?"disabled":""}>↑ Выше</button><button data-action="text" data-shift="1" ${pos===active.length-1?"disabled":""}>↓ Ниже</button><button data-action="text" data-hide-widget>Убрать из обзора</button></div>
+    </section>`;
+}
+function managerList(){
+  const selected=draft.find(w=>w.visible && w.key===editedWidget);
+  if(selected)return `<div class="manager-shell">${widgetEditor(selected)}</div>`;
+  const visible=draft.filter(w=>w.visible),hidden=draft.filter(w=>!w.visible);
+  const actionIcon=add=>`<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="${add?"M10 4v12M4 10h12":"M5 5l10 10M15 5L5 15"}"/></svg>`;
+  function row(w){
+    const def=marketSections[w.key],title=esc(def.title);
+    const summary=w.visible && catalogs[w.key].filter(([id])=>w.ids.includes(id)).map(([,name])=>name).join(" · ");
+    const copy=`<span class="manager-copy"><b>${title}</b><small>${esc(summary||def.subject)}</small></span>`;
+    if(!w.visible)return `<li class="manager-row"><button data-action="secondary" type="button" class="manager-pick" data-manager-pick="${w.key}" aria-label="Добавить блок «${title}»"><span class="manager-symbol">${svgIcon(w.key)}</span>${copy}<span class="manager-plus">${actionIcon(true)}</span></button></li>`;
+    return `<li class="manager-row" data-order-key="${w.key}">
+      <span class="order-handle" title="Перетащить блок" aria-hidden="true">${moveHandleIcon}</span>
+      <button type="button" class="manager-select" data-manager-select="${w.key}" aria-label="Настроить блок «${title}»">${copy}</button>
+      ${orderSteps(title)}
+      <button data-action="text" type="button" data-manager-remove="${w.key}" title="Убрать из обзора" aria-label="Убрать блок «${title}»">${actionIcon(false)}</button></li>`;
+  }
+  return `<div class="manager-shell"><div class="manager-gallery"><section><div class="manager-section-head"><h3 id="manager-active-title">В обзоре <small>${visible.length}</small></h3>${visible.length>1?'<button data-action="text" type="button" class="manager-sort-mode" aria-controls="manager-active-order" aria-pressed="false">Изменить порядок</button>':""}</div>
+    <ol class="manager-tiles" id="manager-active-order" data-manager-order aria-labelledby="manager-active-title">${visible.map(row).join("")}</ol>${visible.length?"":"<p>Выберите блок ниже, чтобы добавить его в обзор.</p>"}</section>
+    ${hidden.length?`<section class="manager-available"><h3 id="manager-available-title">Можно добавить <small>${hidden.length}</small></h3><ul class="manager-tiles" aria-labelledby="manager-available-title">${hidden.map(row).join("")}</ul></section>`:""}<span class="sr-only" role="status"></span></div></div>`;
+}
+function bindManagerOrder(){
+  const list=bodyPanel.querySelector("[data-manager-order]");
+  if(!list)return;
+  const gallery=list.closest(".manager-gallery"),sortButton=gallery.querySelector(".manager-sort-mode");
+  if(sortButton)sortButton.onclick=()=>{
+    const sorting=gallery.toggleAttribute("data-sorting");
+    sortButton.setAttribute("aria-pressed",String(sorting));
+    sortButton.dataset.action = sorting ? "secondary" : "text";
+    sortButton.textContent=sorting?"Готово":"Изменить порядок";
+  };
+  bindOrderList(list,gallery.querySelector("[role=status]"),keys=>applyVisibleOrder(draft,keys),bodyPanel);
+}
+function settings(openKey){
+  draft=structuredClone(dashboard);editedWidget=openKey;
+  showPanel("Управлять блоками",`<div class="pref-list">${managerList()}</div><div class="pref-actions"><button data-action="text" class="quiet" data-close>Отмена</button><button data-action="primary" class="btn" data-save-dashboard>Сохранить</button></div>`);
+  dockPanelActions(".pref-actions");
+  bindManagerOrder();
+}
+function updateEditor(key,focusSelector){
+  const list=$(".pref-list");if(!list)return;
+  const same=editedWidget===key,y=same?bodyPanel.scrollTop:0;
+  const query=same?list.querySelector(".manager-query")?.value:"",scroll=same?list.querySelector(".manager-options")?.scrollTop:0;
+  editedWidget=key;list.innerHTML=managerList();bindManagerOrder();
+  const search=list.querySelector(".manager-query");
+  if(search && query){search.value=query;search.dispatchEvent(new Event("input",{bubbles:true}))}
+  const choices=list.querySelector(".manager-options");if(choices)choices.scrollTop=scroll||0;
+  bodyPanel.scrollTop=y;
+  const next=(focusSelector && list.querySelector(focusSelector))||list.querySelector("[data-manager-back],[data-manager-select],[data-manager-pick]");
+  next?.focus({preventScroll:true});
+}
+document.addEventListener("input",e=>{
+  if(!e.target.matches(".manager-query"))return;
+  const group=e.target.closest("fieldset"),query=e.target.value.trim().toLocaleLowerCase("ru");
+  let matches=0;
+  for(const label of group.querySelectorAll(".manager-option")){
+    label.hidden=!label.textContent.toLocaleLowerCase("ru").includes(query);
+    if(!label.hidden)matches++;
+  }
+  group.querySelector("[data-no-choices]").hidden=matches>0;
+});
+document.addEventListener("click",e=>{
+  const btn=e.target.closest("[data-manager-select],[data-manager-back],[data-manager-remove],[data-manager-pick],[data-hide-widget],[data-manager-width]");if(!btn||!draft)return;
+  if(btn.hasAttribute("data-manager-back")){updateEditor("",`[data-manager-select="${editedWidget}"]`);return}
+  if(btn.hasAttribute("data-manager-select")){updateEditor(btn.dataset.managerSelect);return}
+  const w=draft.find(item=>item.key===(btn.dataset.managerPick||btn.dataset.managerRemove||editedWidget));
+  if(btn.hasAttribute("data-manager-width")){
+    if(singleColumnOverview.matches)return;
+    w.span=Number(btn.dataset.managerWidth);w.openSpan=w.openWidth=0;
+    updateEditor(w.key,`[data-manager-width="${w.span}"]`);return;
+  }
+  w.visible=btn.hasAttribute("data-manager-pick");
+  if(w.visible){draft.splice(draft.indexOf(w),1);draft.push(w)}else w.chart="";
+  updateEditor("",w.visible?`[data-manager-select="${w.key}"]`:`[data-manager-pick="${w.key}"]`);
+});
+document.addEventListener("click", e => {
+  const button = e.target.closest("button");
+  if (!button) return;
+  if(button.hasAttribute("data-toggle-chart")){
+    const w=dashboard.find(item=>item.key===button.dataset.toggleChart);
+    if(!w)return;
+    const id=button.dataset.chartId,previous=w.chart,open=previous!==id;
+    if(!canShowWidgetChart(w,id))return;
+    const grid=button.closest(".widget-grid"),card=button.closest(".watch-widget"),before=widgetRects(grid);
+    const quotes=reduced()?null:quotePositions(card);
+    setWidgetChart(w,open?id:"");
+    const template=document.createElement("template");
+    template.innerHTML=dashboardWidget(w);
+    const toggle=template.content.querySelector(`[data-chart-id="${CSS.escape(id)}"]`);
+    if(previous && open){
+      const selector=`[data-chart-id="${CSS.escape(previous)}"]`;
+      card.querySelector(selector).closest(".overview-item").replaceWith(template.content.querySelector(selector).closest(".overview-item"));
+    }
+    button.closest(".overview-item").replaceWith(toggle.closest(".overview-item"));
+    card.dataset.chartOpen=String(!!w.chart);
+    card.dataset.openSpan=w.openSpan||0;
+    fitOverview(grid);
+    if(open)paintWidgetChart(w,widgetPlot(w,id));
+    animateQuotes(card,quotes);
+    animateLayout(grid,before,true);persistDashboard();
+    toggle.focus({preventScroll:true});return;
+  }
+  if (button.hasAttribute("data-follow")) {
+    const key = button.dataset.follow, id = button.dataset.followId;
+    const w = dashboard.find(item => item.key === key);
+    if (!w || !catalogs[key].some(([value]) => value === id)) return;
+    if (w.visible && w.ids.includes(id)) {
+      w.ids = w.ids.filter(value => value !== id);
+    } else {
+      w.ids = w.visible ? unique([...w.ids,id]) : [id];
+      w.visible = true;
+    }
+    normalizeWidget(w); persistDashboard();
+    const parent = button.parentElement;
+    button.outerHTML = followControl(key,id,button.hasAttribute("data-main-follow"));
+    parent.querySelector("[data-follow]").focus({preventScroll:true});
+    if (page === "home") { refreshDashboard(); trigger = main.querySelector("[data-settings]"); }
+    return;
+  }
+  if (button.hasAttribute("data-save-dashboard")) {
+    dashboard = draft; draft = null; persistDashboard(); refreshDashboard();
+    trigger = (editedWidget && main.querySelector(`[data-settings="${editedWidget}"]`)) || main.querySelector("[data-settings]"); closeSheet(); return;
+  }
+  const group = button.closest("[data-editor]");
+  if (!group || !draft) return;
+  const index = draft.findIndex(w => w.key === group.dataset.editor), w = draft[index];
+  if (button.hasAttribute("data-remove-id")) {
+    w.ids = w.ids.filter(id => id !== button.dataset.removeId); normalizeWidget(w); updateEditor(w.key,"[data-add-id]");
+  } else if (button.hasAttribute("data-shift")) {
+    const visible=draft.filter(item=>item.visible);
+    const next=draft.indexOf(visible[visible.indexOf(w)+Number(button.dataset.shift)]);
+    if (next < 0 || next >= draft.length) return;
+    [draft[index],draft[next]] = [draft[next],draft[index]];
+    updateEditor(w.key,`[data-shift="${button.dataset.shift}"]:not(:disabled)`);
+    $(`[data-editor="${w.key}"]`).scrollIntoView({block:"nearest"});
+  }
+});
+document.addEventListener("change", e => {
+  const el = e.target;
+  const group = el.closest("[data-editor]");
+  if (!group || !draft) return;
+  const w = draft.find(w => w.key === group.dataset.editor);
+  if(el.matches("[data-choice-id]")){
+    w.ids=el.checked?unique([...w.ids,el.dataset.choiceId]):w.ids.filter(id=>id!==el.dataset.choiceId);
+    normalizeWidget(w);
+    updateEditor(w.key,`[data-choice-id="${CSS.escape(el.dataset.choiceId)}"]`);return;
+  }
+  if(el.matches("[data-manager-chart]"))setWidgetChart(w,el.value);
+});
 
-async function openChart(kind, id) {
-  const dialog = $('#forecast-dialog');
-  const body = $('#forecast-body');
-  const title = $('#forecast-title');
-  const sub = $('#forecast-sub');
-  if (!dialog || !body) return;
-  const asset = kind === 'crypto' ? findCrypto(id) : kind === 'stock' ? findStock(id) : kind === 'metal' ? findMetal(id) : findFx(id);
-  if (!asset) { toast('Актив не найден', true); return; }
-  chartState.seq += 1;
-  chartState.kind = kind;
-  chartState.id = id;
-  chartState.name = asset.name || id;
-  chartState.symbol = asset.symbol || asset.code || id;
-  chartState.unit = kind === 'crypto' ? 'USD' : kind === 'metal' ? 'RUB/g' : 'RUB';
-  chartState.range = '1m';
-  chartState.horizon = preferredHorizon('1m');
-  chartState.points = [];
-  chartState.forecast = null;
-  chartState.showForecast = false;
-  chartState.view = { start: 0, end: 0 };
-  chartState.hover = null;
-  chartState.historyLoading = true;
-  chartState.historyError = '';
-  chartState.forecastLoading = false;
-  chartState.forecastError = '';
-  if (title) title.textContent = `График · ${asset.name}`;
-  if (sub) sub.textContent = 'Загружаем историю…';
-  const buyBlock = kind === 'stock'
-    ? `<div class="chart-buy"><div class="chart-buy-title">Купить ${esc(asset.name)}</div>${stockBuyMenu(asset)}<p class="chart-buy-note">Ссылки ведут на страницы бумаги у брокеров. Комиссии и доступность сделки уточняйте в приложении брокера.</p></div>`
-    : '';
-  body.innerHTML = `<div id="chart-toolbar"></div><div id="chart-stage" class="chart-stage">${chartLoadingSkeleton()}</div><div id="chart-legend" class="chart-legend"></div><div class="chart-hint">Колесо — зум · перетаскивание — сдвиг</div>${buyBlock}`;
-  if (!dialog.open) dialog.showModal();
-  bindChartEvents();
-  renderChartToolbar();
-  await loadChartHistory();
+function depositDetail(id) {
+  const d = deposits.items.find(item => String(item.id) === id);
+  if (!d) { main.innerHTML = '<h1>Вклад не найден</h1><a data-action="primary" class="quiet" href="#/deposits">Все вклады</a>'; return; }
+  const knownTerm = !!(d.termText || d.termDays);
+  const available = Array.from({length:120}, (_,i) => i + 1).filter(n => !knownTerm || fitsTerm(d,n));
+  const duration = available.includes(state.months) ? state.months : available[0];
+  const startingAmount = Math.min(d.max ?? Infinity, Math.max(d.min ?? 1,state.amount));
+  const fixed = available.length === 1;
+  const facts = [finite(d.min) && line("Минимальная сумма",money(d.min)),finite(d.max) && line("Максимальная сумма",money(d.max)),d.note && `<p>${display(d.note)}</p>`].filter(Boolean).join("");
+  const termInput = fixed ? `<strong class="fixed-term">${monthsText(duration)}</strong>` :
+    `<select id="offer-duration"><div class="picker-options">${options(available.map(n => [String(n),monthsText(n)]),String(duration))}</div></select>`;
+  const calc = available.length && finite(d.rate) ? `<section class="offer-calc"><h3>Калькулятор вклада</h3><div class="offer-inputs"><label class="field">Сумма вклада, ₽<input id="offer-principal" type="number" inputmode="decimal" min="${d.min || 1}" max="${d.max ?? 1000000000000}" step="any" value="${startingAmount}"></label>${fixed ? `<div class="field">Срок${termInput}</div>` : `<label class="field">Срок расчёта${termInput}</label>`}</div><p class="calc-error" hidden></p><div class="offer-results" aria-live="polite" aria-atomic="true"><div><span>Доход до налога</span><strong id="offer-interest"></strong></div><div><span>Сумма с процентами</span><b id="offer-total"></b></div></div><small>Расчёт по указанной ставке без капитализации.</small></section>` : "";
+  const identity=brandSign("bank",d.bank,d.bank[0])+`<span>${display(d.bank)}</span>`;
+  const summary=`<section class="instrument-panel deposit-summary"><h2>Условия вклада</h2><dl class="instrument-facts"><div><dt>Годовая ставка</dt><dd class="deposit-headline">${fmt(d.rate)}%</dd></div>${detailFact("Срок",d.termText?termText(d.termText):"Уточняется")}</dl>${facts}<div class="instrument-links">${srcLink(d.url,"Перейти на сайт банка","primary")}</div><small>Ставка на ${decimalDate(metadata.deposits.updated,true)}</small></section>`;
+  main.innerHTML=detailFrame("deposits",d.name,identity,followControl("deposits",d.bank,!safeUrl(d.url)),summary+calc);
+  if (!calc) return;
+  const principal = $("#offer-principal"), months = $("#offer-duration"), interest = $("#offer-interest"), total = $("#offer-total"), error = $(".calc-error");
+  let frame = 0, lastAmount;
+  function calculate(animate) {
+    cancelAnimationFrame(frame);
+    const amount = principal.valueAsNumber;
+    const valid = Number.isFinite(amount) && principal.validity.valid;
+    principal.setAttribute("aria-invalid",String(!valid)); error.hidden = valid;
+    if (!valid) {
+      error.textContent = principal.validity.rangeUnderflow ? `Минимальная сумма — ${money(Number(principal.min))}.`
+        : principal.validity.rangeOverflow ? `Введите сумму до ${money(Number(principal.max))}.` : "Введите сумму вклада.";
+      interest.textContent = total.textContent = "—"; lastAmount = undefined; return;
+    }
+    const result = amount * d.rate / 100 * (months ? Number(months.value) : duration) / 12;
+    const initial = lastAmount ?? result;
+    function show(value) {
+      lastAmount = value;
+      interest.textContent = "+"+money(value);
+    }
+    total.textContent = money(amount+result);
+    if (!animate || reduced() || result === initial) return show(result);
+    const start = performance.now();
+    function tick(now) {
+      if (!interest.isConnected) return;
+      const p = Math.min(1, Math.max(0,(now-start)/200));
+      show(p===1 ? result : initial + (result-initial)*(1-(1-p)**3));
+      if (p<1) frame=requestAnimationFrame(tick);
+    }
+    frame=requestAnimationFrame(tick);
+  }
+  principal.addEventListener("input",() => calculate(true));
+  months?.addEventListener("change",() => calculate(true));
+  calculate(false);
 }
 
-/* ------------------------------------------------------------------ events */
-function clickTrack(kind, id, title) {
-  return `data-click="${esc(`${kind}:${id}`)}" data-click-title="${esc(title || '')}"`;
-}
-
+/* ------------------------------------------------------------------ live API & analytics */
 function clientSource() {
   try {
-    if ((document.referrer || '').startsWith('android-app://')) return 'app';
-    if (new URLSearchParams(location.search).get('src') === 'app') return 'app';
-    if (window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone) return 'app';
+    if ((document.referrer || "").startsWith("android-app://")) return "app";
+    if (new URLSearchParams(location.search).get("src") === "app") return "app";
+    if (window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone) return "app";
   } catch {}
-  return 'browser';
+  return "browser";
 }
 
 function trackVisit() {
@@ -2843,359 +3731,154 @@ function trackVisit() {
     const day = new Date().toISOString().slice(0, 10);
     const key = `monetka:visit:${day}`;
     if (sessionStorage.getItem(key)) return;
-    sessionStorage.setItem(key, '1');
-    let uid = localStorage.getItem('monetka:uid');
+    sessionStorage.setItem(key, "1");
+    let uid = localStorage.getItem("monetka:uid");
     if (!uid) {
       uid = Math.random().toString(36).slice(2) + Date.now().toString(36);
-      localStorage.setItem('monetka:uid', uid);
+      localStorage.setItem("monetka:uid", uid);
     }
     const body = JSON.stringify({ source: clientSource(), uid });
     if (navigator.sendBeacon) {
-      navigator.sendBeacon('/api/visit', new Blob([body], { type: 'application/json' }));
+      navigator.sendBeacon("/api/visit", new Blob([body], { type: "application/json" }));
       return;
     }
-    fetch('/api/visit', { method: 'POST', body, keepalive: true, headers: { 'Content-Type': 'application/json' } }).catch(() => {});
+    fetch("/api/visit", { method: "POST", body, keepalive: true, headers: { "Content-Type": "application/json" } }).catch(() => {});
   } catch {}
 }
 
 function trackClick(key, title) {
-  const body = JSON.stringify({ key, title });
+  const body = JSON.stringify({ key, title: String(title || "").slice(0, 80) });
   try {
     if (navigator.sendBeacon) {
-      navigator.sendBeacon('/api/click', new Blob([body], { type: 'application/json' }));
+      navigator.sendBeacon("/api/click", new Blob([body], { type: "application/json" }));
       return;
     }
   } catch {}
-  fetch('/api/click', { method: 'POST', body, keepalive: true, headers: { 'Content-Type': 'application/json' } }).catch(() => {});
+  fetch("/api/click", { method: "POST", body, keepalive: true, headers: { "Content-Type": "application/json" } }).catch(() => {});
 }
 
-function onRoute() {
-  render();
-  window.scrollTo({ top: 0, behavior: 'instant' in window ? 'instant' : 'auto' });
+document.addEventListener("click", (e) => {
+  const linkEl = e.target.closest('a[target="_blank"][href^="http"]');
+  if (!linkEl) return;
+  const href = linkEl.getAttribute("href") || "";
+  if (page === "crypto" || href.includes("bybit.com")) {
+    trackClick(`crypto:${state.asset || "link"}`, document.querySelector("h1")?.textContent || "Криптовалюта");
+  } else if (page === "stocks") {
+    trackClick(`stocks:${state.asset || "link"}`, `${document.querySelector("h1")?.textContent || "Акция"} · ${linkEl.textContent.trim()}`);
+  } else if (page === "deposits") {
+    trackClick(`deposits:${location.hash.split("/")[2] || "link"}`, document.querySelector("h1")?.textContent || "Вклад");
+  } else if (page === "realty") {
+    trackClick(`realty:${location.hash.split("/")[2] || "link"}`, document.querySelector("h1")?.textContent || "Недвижимость");
+  }
+});
+
+function parseCardTerms(item) {
+  const terms = Array.isArray(item.terms) ? item.terms : [];
+  const findTerm = (re) => terms.find((t) => re.test(String(t.label || "")))?.value || "";
+  const fee = findTerm(/обслуж|тариф|стоимость/i);
+  const reward = findTerm(/к[эе]шб[эе]к|бонус/i) || item.benefit || "";
+  const grace = findTerm(/льгот|без процент|рассрочк/i);
+  const limit = findTerm(/лимит/i);
+  const apr = findTerm(/ставк|процент/i);
+  let monthlyFee = null;
+  if (fee) {
+    const m = fee.replace(/[\s\u00a0\u202f]/g, "").match(/\d+(?:[,.]\d+)?/);
+    if (m) {
+      monthlyFee = Number(m[0].replace(",", "."));
+      if (/год/i.test(fee)) monthlyFee /= 12;
+    }
+  }
+  return { ...item, key: item.id, fee, reward, grace, limit, apr, monthlyFee };
 }
 
-document.addEventListener('click', (e) => {
-  const tracked = e.target.closest('[data-click]');
-  if (tracked) trackClick(tracked.dataset.click, tracked.dataset.clickTitle || '');
-
-  const nav = e.target.closest('[data-nav]');
-  if (nav) document.body.classList.remove('menu-open');
-
-  const cityBtn = e.target.closest('#re-city-btn');
-  if (cityBtn) {
-    const pop = $('#re-city-pop');
-    if (pop) {
-      if (pop.hidden) openCityPicker(cityBtn);
-      else closeCityPicker();
-    }
-    return;
+async function fetchJson(url, timeout = 30000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
+  try {
+    const res = await fetch(url, { headers: { Accept: "application/json" }, cache: "no-store", signal: controller.signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
   }
-  const cityOption = e.target.closest('[data-city-option]');
-  if (cityOption) { setRealtyCity(cityOption.dataset.cityOption); return; }
-  if (!e.target.closest('#re-city-select')) closeCityPicker();
-
-  const addHome = e.target.closest('[data-add-home]');
-  if (addHome) {
-    const id = addHome.dataset.addHome;
-    const list = homeSlots();
-    if (HOME_CARDS[id] && !list.includes(id)) {
-      list.push(id);
-      saveHomeSlots(list);
-      applyHomeLayout();
-    }
-    const details = addHome.closest('details');
-    if (details) details.open = false;
-    return;
-  }
-  const removeHome = e.target.closest('[data-remove-home]');
-  if (removeHome) {
-    e.preventDefault();
-    e.stopPropagation();
-    const card = removeHome.closest('[data-home-card]');
-    if (card) saveHomeSlots(homeSlots().filter((id) => id !== card.dataset.homeCard));
-    applyHomeLayout();
-    return;
-  }
-  const resetHome = e.target.closest('[data-home-reset]');
-  if (resetHome) {
-    e.preventDefault();
-    saveHomeSlots(DEFAULT_HOME);
-    applyHomeLayout();
-    const details = resetHome.closest('details');
-    if (details) details.open = false;
-    return;
-  }
-
-  const go = e.target.closest('[data-go]');
-  if (go && !e.target.closest('a,button')) { location.hash = go.dataset.go; return; }
-
-  const addCrypto = e.target.closest('[data-add-crypto]');
-  if (addCrypto) { openAdd('crypto', { assetId: addCrypto.dataset.addCrypto }); return; }
-  const addMetal = e.target.closest('[data-add-metal]');
-  if (addMetal) { openAdd('metal', { assetId: addMetal.dataset.addMetal }); return; }
-  const addFx = e.target.closest('[data-add-fx]');
-  if (addFx) { openAdd('fx', { assetId: addFx.dataset.addFx }); return; }
-  const addDep = e.target.closest('[data-add-deposit]');
-  if (addDep) {
-    if ($('#deposit-dialog')?.open) $('#deposit-dialog').close();
-    const offer = depositList().find((d) => d.id === addDep.dataset.addDeposit);
-    openAdd('deposit', offer ? { offerId: offer.id, rate: offer.rate, name: offer.name, amount: S.calc?.amount || 300000, months: S.calc?.months || 12 } : {});
-    return;
-  }
-  const depositCard = e.target.closest('[data-deposit]');
-  if (depositCard) {
-    openDeposit(depositCard.dataset.deposit);
-    return;
-  }
-  const productCard = e.target.closest('[data-product]');
-  if (productCard) {
-    openProduct(productCard.dataset.product);
-    return;
-  }
-  const cardsTab = e.target.closest('[data-cards-tab]');
-  if (cardsTab) {
-    S.cardsTab = cardsTab.dataset.cardsTab;
-    render();
-    return;
-  }
-  const cardsSort = e.target.closest('[data-cards-sort]');
-  if (cardsSort) {
-    S.cardsSort = cardsSort.dataset.cardsSort;
-    render();
-    return;
-  }
-  const realtyPhoto = e.target.closest('[data-realty-photo]');
-  if (realtyPhoto) {
-    realtyGallery.index = Number(realtyPhoto.dataset.realtyPhoto) || 0;
-    renderRealtyGallery();
-    return;
-  }
-  const photoOpen = e.target.closest('[data-photo-open]');
-  if (photoOpen) { openPhoto(); return; }
-  if (e.target.closest('[data-photo-prev]')) { movePhoto(-1); return; }
-  if (e.target.closest('[data-photo-next]')) { movePhoto(1); return; }
-  const mapOpen = e.target.closest('[data-map-open]');
-  if (mapOpen) {
-    const frame = $('#map-frame');
-    if (frame) frame.src = mapOpen.dataset.mapSrc;
-    const sub = $('#map-sub');
-    if (sub) sub.textContent = mapOpen.dataset.mapTitle || '';
-    const dialog = $('#map-dialog');
-    if (dialog && !dialog.open) dialog.showModal();
-    return;
-  }
-  const realtyCard = e.target.closest('[data-realty]');
-  if (realtyCard) {
-    if (e.target.closest('a')) return;
-    openRealty(realtyCard.dataset.realty);
-    return;
-  }
-  const chartTrigger = e.target.closest('[data-chart], [data-forecast]');
-  if (chartTrigger) {
-    const inner = e.target.closest('a,button');
-    if (inner && inner !== chartTrigger && !inner.matches('[data-chart], [data-forecast]')) return;
-    const [kind, id] = (chartTrigger.dataset.chart || chartTrigger.dataset.forecast || '').split(':');
-    if (kind && id) openChart(kind, id);
-    return;
-  }
-  const rangeTrigger = e.target.closest('[data-chart-range]');
-  if (rangeTrigger) {
-    chartState.range = rangeTrigger.dataset.chartRange;
-    chartState.horizon = preferredHorizon(rangeTrigger.dataset.chartRange);
-    loadChartHistory();
-    return;
-  }
-  const del = e.target.closest('[data-del]');
-  if (del) {
-    S.portfolio = S.portfolio.filter((p) => p.id !== del.dataset.del);
-    savePortfolio();
-    render();
-    toast('Позиция удалена');
-    return;
-  }
-  const seg = e.target.closest('#kind-seg .seg-btn');
-  if (seg) {
-    S.addKind = seg.dataset.kind;
-    S.addPreset = {};
-    renderAddFields();
-    $('#form-error').textContent = '';
-    return;
-  }
-  const action = e.target.closest('[data-action]')?.dataset.action;
-  if (!action) return;
-  if (action === 'menu') document.body.classList.toggle('menu-open');
-  else if (action === 'profile') openProfileDialog();
-  else if (action === 'close-profile') $('#profile-dialog').close();
-  else if (action === 'close-forecast') $('#forecast-dialog').close();
-  else if (action === 'close-realty') $('#realty-dialog').close();
-  else if (action === 'close-realty-map') $('#realty-map-dialog').close();
-  else if (action === 'realty-map') openRealtyMap();
-  else if (action === 'close-map') $('#map-dialog').close();
-  else if (action === 'close-photo') $('#photo-dialog').close();
-  else if (action === 'close-deposit') $('#deposit-dialog').close();
-  else if (action === 'close-product') $('#product-dialog').close();
-  else if (action === 'profile-new') createProfile();
-  else if (action === 'profile-delete') deleteProfile();
-  else if (action === 'refresh') refresh({ force: true });
-  else if (action === 'bell') togglePush();
-  else if (action === 'open-add') openAdd('crypto');
-  else if (action === 'close-dialog') $('#add-dialog').close();
-  else if (action === 'demo') addDemo();
-  else if (action === 'clear') {
-    if (S.portfolio.length && confirm('Удалить все позиции портфеля?')) {
-      S.portfolio = [];
-      savePortfolio();
-      render();
-      toast('Портфель очищен');
-    }
-  } else if (action === 'calc-add') {
-    ensureCalc();
-    const c = S.calc || {};
-    openAdd('deposit', { amount: c.amount, rate: c.rate, months: c.months, cap: c.cap });
-  } else if (action === 'dep-more') {
-    S.dep.limit += 40;
-    const box = $('#dep-list');
-    if (box) box.innerHTML = depositRowsHtml();
-  } else if (action === 're-more') {
-    S.re.limit += 24;
-    const box = $('#re-list');
-    if (box) box.innerHTML = realtyRowsHtml();
-  }
-});
-
-document.addEventListener('change', (e) => {
-  if (e.target.id === 'profile-select') switchProfile(e.target.value);
-  if (e.target.id === 'f-asset') {
-    const isCrypto = S.addKind === 'crypto';
-    const isFx = S.addKind === 'fx';
-    const list = isCrypto ? cryptoList() : isFx ? fxList() : metalList();
-    const item = list.find((a) => (isFx ? a.code : a.id) === e.target.value);
-    if (item) $('#f-buy').value = (isCrypto ? rub(item.price) : isFx ? item.value : item.price).toFixed(2);
-  }
-  if (e.target.id === 'f-offer') {
-    const offer = depositList().find((d) => d.id === e.target.value);
-    if (offer) {
-      $('#f-rate').value = offer.rate;
-      $('#f-name').value = offer.name;
-    }
-  }
-  if (e.target.id === 're-rooms') { S.re.rooms = e.target.value; S.re.limit = 24; $('#re-list').innerHTML = realtyRowsHtml(); }
-  if (e.target.id === 're-city') { S.re.city = e.target.value; S.re.limit = 24; $('#re-list').innerHTML = realtyRowsHtml(); }
-  if (e.target.id === 're-source') { S.re.source = e.target.value; S.re.limit = 24; $('#re-list').innerHTML = realtyRowsHtml(); }
-  if (e.target.id === 're-sort') { S.re.sort = e.target.value; S.re.limit = 24; $('#re-list').innerHTML = realtyRowsHtml(); }
-  if (e.target.id === 'stocks-sort') { S.stocks.sort = e.target.value; $('#stocks-rows').innerHTML = stockRowsHtml(); hydrateStockSparks(); }
-});
-
-document.addEventListener('input', (e) => {
-  if (e.target.id === 'dep-amount' || e.target.id === 'dep-months') updateDepositView();
-  if (e.target.id === 're-search') {
-    S.re.q = e.target.value;
-    S.re.limit = 24;
-    $('#re-list').innerHTML = realtyRowsHtml();
-  }
-  if (e.target.id === 're-city-q') filterCityOptions(e.target.value);
-  if (e.target.id === 'stocks-q') { S.stocks.q = e.target.value; $('#stocks-rows').innerHTML = stockRowsHtml(); hydrateStockSparks(); }
-});
-
-$('#search-form').addEventListener('submit', (e) => {
-  e.preventDefault();
-  const q = $('#search-input').value.trim();
-  location.hash = q ? `#/search?q=${encodeURIComponent(q)}` : '#/';
-});
-
-$('#add-form')?.addEventListener('submit', handleSubmit);
-$('#profile-form')?.addEventListener('submit', saveProfileName);
-$('#add-dialog')?.addEventListener('close', () => { const err = $('#form-error'); if (err) err.textContent = ''; });
-$('#realty-dialog').addEventListener('click', (e) => {
-  if (e.target === e.currentTarget) e.currentTarget.close();
-});
-$('#map-dialog').addEventListener('click', (e) => {
-  if (e.target === e.currentTarget) e.currentTarget.close();
-});
-$('#photo-dialog').addEventListener('click', (e) => {
-  if (e.target === e.currentTarget) e.currentTarget.close();
-});
-$('#deposit-dialog').addEventListener('click', (e) => {
-  if (e.target === e.currentTarget) e.currentTarget.close();
-});
-document.addEventListener('pointerdown', (e) => {
-  const handle = e.target.closest('[data-home-drag]');
-  if (!handle) return;
-  const card = handle.closest('[data-home-card]');
-  if (!card) return;
-  e.preventDefault();
-  const rect = card.getBoundingClientRect();
-  const ghost = card.cloneNode(true);
-  ghost.classList.add('home-drag-ghost');
-  ghost.style.width = `${rect.width}px`;
-  ghost.style.height = `${rect.height}px`;
-  ghost.style.left = `${rect.left}px`;
-  ghost.style.top = `${rect.top}px`;
-  document.body.appendChild(ghost);
-  window.__homeGhost = ghost;
-  window.__homeOffset = { x: e.clientX - rect.left, y: e.clientY - rect.top };
-  card.classList.add('is-dragging');
-  document.body.classList.add('is-home-dragging');
-  window.__homeDrag = card;
-});
-document.addEventListener('pointermove', (e) => {
-  const card = window.__homeDrag;
-  if (!card) return;
-  e.preventDefault();
-  const ghost = window.__homeGhost;
-  const offset = window.__homeOffset;
-  if (ghost && offset) {
-    ghost.style.left = `${e.clientX - offset.x}px`;
-    ghost.style.top = `${e.clientY - offset.y}px`;
-  }
-  const target = document.elementFromPoint(e.clientX, e.clientY)?.closest('.bento-card');
-  if (!target || target === card || target.hidden) return;
-  const rect = target.getBoundingClientRect();
-  const after = e.clientX > rect.left + rect.width / 2;
-  target.parentNode.insertBefore(card, after ? target.nextSibling : target);
-}, { passive: false });
-function endHomeDrag() {
-  const card = window.__homeDrag;
-  if (!card) return;
-  card.classList.remove('is-dragging');
-  document.body.classList.remove('is-home-dragging');
-  window.__homeGhost?.remove();
-  window.__homeGhost = null;
-  window.__homeOffset = null;
-  window.__homeDrag = null;
-  const bento = $('.bento');
-  if (bento) saveHomeSlots([...bento.querySelectorAll('.bento-card:not([hidden])')].map((el) => el.dataset.homeCard).filter(Boolean));
 }
-document.addEventListener('pointerup', endHomeDrag);
-document.addEventListener('pointercancel', endHomeDrag);
 
-document.addEventListener('keydown', (e) => {
-  if ($('#photo-dialog')?.open) {
-    if (e.key === 'ArrowLeft') { movePhoto(-1); return; }
-    if (e.key === 'ArrowRight') { movePhoto(1); return; }
-  }
-  if (e.key === 'Escape') {
-    document.body.classList.remove('menu-open');
-    closeCityPicker();
-  }
-  if (e.key !== 'Enter' && e.key !== ' ') return;
-  const card = e.target.closest('[data-deposit][role="button"], [data-product][role="button"], [data-realty][role="button"], [data-chart][role="button"], [data-go][role="link"]');
-  if (card && e.target === card) {
-    e.preventDefault();
-    card.click();
-  }
-});
-window.addEventListener('scroll', closeCityPicker, { passive: true });
-window.addEventListener('resize', closeCityPicker);
-window.addEventListener('hashchange', onRoute);
+function safeReRender() {
+  const active = document.activeElement;
+  const typing = active && ["INPUT", "SELECT", "TEXTAREA"].includes(active.tagName) && active.closest("#main");
+  if (!typing && !dialog.open) renderRoute(true);
+}
 
-/* ------------------------------------------------------------------ boot */
-(async function boot() {
-  trackVisit();
-  render();
-  initPush();
-  await refresh({ silent: true });
-  setInterval(() => {
-    if (!document.hidden) refresh({ silent: true, marketOnly: true });
-  }, 300000);
-})();
+async function refreshLiveData(marketOnly = false) {
+  const tasks = [
+    fetchJson("/api/market", 30000).then((data) => {
+      if (data.fx) { market.fx = data.fx; byType.fx = data.fx.items || []; metadata.market.updated.fx = data.fx.meta?.updated || data.serverTime || ""; }
+      if (data.crypto) { market.crypto = data.crypto; byType.crypto = data.crypto.items || []; metadata.market.updated.crypto = data.crypto.meta?.updated || data.serverTime || ""; }
+      if (data.metals) {
+        market.metals = data.metals;
+        for (const m of data.metals.items || []) {
+          if (finite(m.price) && !finite(m.ozRub)) m.ozRub = Number(m.price) * 31.1034768;
+        }
+        byType.metal = data.metals.items || [];
+        metadata.market.updated.metals = data.metals.meta?.updated || data.serverTime || "";
+      }
+      if (data.stocks) { market.stocks = data.stocks; byType.stock = data.stocks.items || []; metadata.market.updated.stocks = data.stocks.meta?.updated || data.serverTime || ""; }
+      if (data.keyRate) {
+        market.keyRate = data.keyRate;
+        if (!deposits.keyRate?.value) deposits.keyRate = data.keyRate;
+      }
+      loadedState.market = true;
+      rebuildCatalogs();
+      dashboard = loadDashboard();
+      safeReRender();
+    }).catch(() => {}),
+  ];
+  if (!marketOnly) {
+    tasks.push(
+      fetchJson("/api/deposits", 60000).then((data) => {
+        deposits.items = data.items || [];
+        if (data.keyRate) deposits.keyRate = data.keyRate;
+        deposits.meta = data.meta || {};
+        metadata.deposits.updated = data.meta?.updated || data.serverTime || "";
+        loadedState.deposits = true;
+        rebuildCatalogs();
+        dashboard = loadDashboard();
+        safeReRender();
+      }).catch(() => {}),
+      fetchJson("/api/cards", 30000).then((data) => {
+        const items = (data.items || []).map(parseCardTerms);
+        cardCatalog = items.filter((c) => c.type !== "business");
+        businessAccounts = items.filter((c) => c.type === "business");
+        cardsMeta.note = data.note || "";
+        cardsMeta.updated = data.meta?.updated || data.serverTime || "";
+        loadedState.cards = true;
+        safeReRender();
+      }).catch(() => {}),
+      fetchJson("/api/texts", 20000).then((data) => {
+        textsData.items = data.items || {};
+      }).catch(() => {}),
+      fetchJson("/api/realty", 45000).then((data) => {
+        realty.items = data.items || [];
+        realty.stats = data.stats || { moscow: null, russia: null };
+        realty.sources = data.sources || [];
+        realty.meta = data.meta || {};
+        metadata.realty.updated = data.meta?.updated || data.serverTime || "";
+        loadedState.realty = true;
+        rebuildPublications();
+        rebuildCatalogs();
+        dashboard = loadDashboard();
+        safeReRender();
+      }).catch(() => {}),
+    );
+  }
+  await Promise.all(tasks);
+}
+
+renderRoute(true);
+installSelectFallback();
+trackVisit();
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+refreshLiveData(false);
+setInterval(() => {
+  if (!document.hidden) refreshLiveData(true);
+}, 300000);

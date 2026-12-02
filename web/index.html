@@ -1,183 +1,57 @@
 <!doctype html>
 <html lang="ru">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Монетка — аналитика рынка и портфель</title>
-<meta name="description" content="Криптовалюта, драгметаллы, вклады банков, валюта и недвижимость в одном сервисе. Живые курсы ЦБ РФ, котировки Bybit, вклады с сайтов банков и объявления Яндекса и Авито по всей России, БН.ру и Циана.">
-<link rel="icon" href="logo.svg" type="image/svg+xml">
-<link rel="manifest" href="manifest.webmanifest">
-<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<meta name="theme-color" content="#ffffff">
-<meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;450;500;600;700&family=Manrope:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<link rel="stylesheet" href="styles.css?v=20261124a">
-</head>
-<body>
-<svg class="sprite" aria-hidden="true">
-  <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6H10v6H5a1 1 0 0 1-1-1z"/></symbol>
-  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s7-6.1 7-11a7 7 0 1 0-14 0c0 4.9 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></symbol>
-  <symbol id="i-wallet" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="14" rx="3"/><path d="M3 10h18M16 15h2"/></symbol>
-  <symbol id="i-crypto" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 8h4a2.5 2.5 0 0 1 0 5H9m0 0h4.5a2.5 2.5 0 0 1 0 5H9V7m2-1v2m0 10v2m3-13v1m0 11v1"/></symbol>
-  <symbol id="i-bank" viewBox="0 0 24 24"><path d="m3 9 9-5 9 5M5 9v9m4-9v9m6-9v9m4-9v9M3 21h18M2 9h20"/></symbol>
-  <symbol id="i-gold" viewBox="0 0 24 24"><path d="m4 9 3-4h10l3 4-8 11zM4 9h16M8 9l4 11 4-11M8 9l-1-4m9 4 1-4"/></symbol>
-  <symbol id="i-building" viewBox="0 0 24 24"><path d="M4 21V5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v16M15 9h3a2 2 0 0 1 2 2v10M2 21h20M8 7h3M8 11h3M8 15h3M18 13h.01M18 17h.01"/></symbol>
-  <symbol id="i-fx" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M15 9.5A3 3 0 0 0 9.5 11c0 2 5 1.5 5 3.5a2.5 2.5 0 0 1-5 .5M12 7v10"/></symbol>
-  <symbol id="i-card" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="3"/><path d="M3 10h18M7 15h4"/></symbol>
-  <symbol id="i-calc" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="3"/><path d="M8 7h8M8 11h.01M12 11h.01M16 11h.01M8 15h.01M12 15h.01M16 15h.01M8 19h4"/></symbol>
-  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
-  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 9a6 6 0 1 1 12 0c0 5 2 6 2 6H4s2-1 2-6M10 20a2.2 2.2 0 0 0 4 0"/></symbol>
-  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6"/></symbol>
-  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
-  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
-  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V5h6v2m-9 0 1 13h10l1-13M10 11v5m4-5v5"/></symbol>
-  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></symbol>
-  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9zM18 16l.9 2.1L21 19l-2.1.9L18 22l-.9-2.1L15 19l2.1-.9z"/></symbol>
-  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 19V5m0 14h16M7 15l3-4 3 2 4-6"/></symbol>
-  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 20 6v6c0 5-3.4 8.2-8 9-4.6-.8-8-4-8-9V6z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></symbol>
-  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
-  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
-  <symbol id="i-ext" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-8 8M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></symbol>
-  <symbol id="i-expand" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M9 20H4v-5m11 5h5v-5"/></symbol>
-</svg>
-
-<div class="app">
-  <aside class="sidebar" id="sidebar">
-    <a class="brand" href="#/">
-      <span class="brand-logo" aria-hidden="true">
-        <svg viewBox="0 0 40 40"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#31E4B7"/><stop offset="1" stop-color="#0FB98F"/></linearGradient></defs><rect width="40" height="40" rx="11" fill="url(#lg)"/><path d="M12 28.5V12l8 7.6L28 12v16.5" fill="none" stroke="#fff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      </span>
-      <span class="brand-text"><strong>Монетка</strong><small>Рынки. Ставки. Недвижимость.</small></span>
-      <button class="sidebar-close" type="button" data-action="menu" aria-label="Закрыть меню"><svg class="ic"><use href="#i-close"/></svg></button>
-    </a>
-
-    <nav class="nav" aria-label="Основная навигация">
-      <a href="#/" data-nav="home"><svg class="ic"><use href="#i-home"/></svg>Главная</a>
-      <a href="#/deposits" data-nav="deposits"><svg class="ic"><use href="#i-bank"/></svg>Вклады банков</a>
-      <a href="#/cards" data-nav="cards"><svg class="ic"><use href="#i-card"/></svg>Карты и счета</a>
-      <a href="#/realty" data-nav="realty"><svg class="ic"><use href="#i-building"/></svg>Недвижимость</a>
-      <a href="#/crypto" data-nav="crypto"><svg class="ic"><use href="#i-crypto"/></svg>Криптовалюта</a>
-      <a href="#/stocks" data-nav="stocks"><svg class="ic"><use href="#i-chart"/></svg>Акции</a>
-      <a href="#/metals" data-nav="metals"><svg class="ic"><use href="#i-gold"/></svg>Драгметаллы</a>
-      <a href="#/fx" data-nav="fx"><svg class="ic"><use href="#i-fx"/></svg>Валюта</a>
-    </nav>
-  </aside>
-
-  <div class="content">
-    <header class="topbar">
-      <button class="icon-btn burger" type="button" data-action="menu" aria-label="Меню"><svg class="ic"><use href="#i-menu"/></svg></button>
-      <form class="search" id="search-form" role="search">
-        <svg class="ic"><use href="#i-search"/></svg>
-        <input id="search-input" type="search" placeholder="Поиск по рынкам, активам, инструментам…" autocomplete="off" aria-label="Поиск">
-      </form>
-      <div class="top-actions">
-        <button class="icon-btn" type="button" data-action="refresh" title="Обновить данные" aria-label="Обновить данные"><svg class="ic"><use href="#i-refresh"/></svg></button>
-        <button class="icon-btn has-dot" type="button" data-action="bell" title="Уведомления" aria-label="Уведомления"><svg class="ic"><use href="#i-bell"/></svg></button>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#ffffff" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <title>Обзор рынков — Монетка</title>
+    <meta
+      name="description"
+      content="Курсы валют, ставки банков, карты, недвижимость и цены активов в одном обзоре."
+    />
+    <link rel="icon" href="v2/favicon.svg" type="image/svg+xml" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+    <link rel="stylesheet" href="styles.css?v=20261202a" />
+  </head>
+  <body>
+    <a
+      class="skip"
+      href="#main"
+      onclick="event.preventDefault();document.getElementById('main').focus()"
+      >К содержанию</a
+    >
+    <header class="mast">
+      <div class="bar wrap">
+        <a href="#/" class="brand" aria-label="Монетка, главная"
+          ><img src="v2/brand.svg" alt="Монетка" width="752" height="150"
+        /></a>
+        <nav id="navigation" aria-label="Разделы"></nav>
       </div>
     </header>
-
-    <main id="view" class="view" aria-live="polite">
-      <div class="empty-state"><span class="loader"></span><p>Загружаем котировки…</p></div>
-    </main>
-
-    <footer class="footer">
-      <div class="brand brand--footer">
-        <span class="brand-logo brand-logo--sm" aria-hidden="true">
-          <svg viewBox="0 0 40 40"><defs><linearGradient id="lgf" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#31E4B7"/><stop offset="1" stop-color="#0FB98F"/></linearGradient></defs><rect width="40" height="40" rx="10" fill="url(#lgf)"/><path d="M12 28.5V12l8 7.6L28 12v16.5" fill="none" stroke="#fff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </span>
-        <span class="brand-text"><strong>Монетка</strong><small>Рынки. Ставки. Недвижимость.</small></span>
-      </div>
-      <p class="footer-note">Котировки: ЦБ РФ и Bybit. Вклады: банки. Недвижимость: Яндекс и Авито по всей России, Циан и БН.ру, средние цены — «Мир квартир». Сервис не является инвестиционной рекомендацией; условия продуктов уточняйте у банка.</p>
-      <div class="footer-links">
-        <a href="https://www.cbr.ru/currency_base/daily/" target="_blank" rel="noopener">Курсы ЦБ РФ</a>
-        <a href="https://www.bybit.com/ru-RU/trade/spot/BTC/USDT" target="_blank" rel="noopener">Bybit</a>
-        <a href="#/deposits">Вклады банков</a>
-        <a href="https://www.avito.ru/rossiya/kvartiry/prodam" target="_blank" rel="noopener">Недвижимость</a>
+    <main class="wrap" id="main" tabindex="-1"></main>
+    <footer class="wrap legal-footer">
+      <strong>Правовая информация</strong>
+      <div>
+        <p>Курсы, цены и ставки на «Монетке» приведены для справки и могут измениться после указанной даты.</p>
+        <p>Доход по вкладу рассчитан до налога и без капитализации. Окончательные условия указаны в договоре с банком.</p>
       </div>
     </footer>
-  </div>
-</div>
-
-<div class="scrim" data-action="menu" aria-hidden="true"></div>
-
-<dialog id="forecast-dialog" class="dialog forecast-dialog">
-  <div class="dialog-card forecast-card">
-    <div class="dialog-head">
-      <div><h2 id="forecast-title">График</h2><p id="forecast-sub">История и масштаб</p></div>
-      <button class="icon-btn" type="button" data-action="close-forecast" aria-label="Закрыть график"><svg class="ic"><use href="#i-close"/></svg></button>
-    </div>
-    <div id="forecast-body" class="forecast-body"></div>
-  </div>
-</dialog>
-
-<dialog id="realty-dialog" class="dialog realty-dialog">
-  <div class="dialog-card realty-card">
-    <div class="dialog-head">
-      <div><h2 id="realty-title">Объявление</h2><p id="realty-sub"></p></div>
-      <button class="icon-btn" type="button" data-action="close-realty" aria-label="Закрыть объявление"><svg class="ic"><use href="#i-close"/></svg></button>
-    </div>
-    <div id="realty-body" class="realty-body"></div>
-  </div>
-</dialog>
-
-<dialog id="map-dialog" class="dialog map-dialog">
-  <div class="dialog-card map-card">
-    <div class="dialog-head">
-      <div><h2>Карта объекта</h2><p id="map-sub"></p></div>
-      <button class="icon-btn" type="button" data-action="close-map" aria-label="Закрыть карту"><svg class="ic"><use href="#i-close"/></svg></button>
-    </div>
-    <iframe id="map-frame" class="map-frame" title="Карта объекта" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
-  </div>
-</dialog>
-
-<dialog id="realty-map-dialog" class="dialog realty-map-dialog">
-  <div class="dialog-card realty-map-card">
-    <div class="dialog-head">
-      <div><h2>Квартиры на карте</h2><p id="realty-map-sub">Готовлю карту…</p></div>
-      <button class="icon-btn" type="button" data-action="close-realty-map" aria-label="Закрыть карту"><svg class="ic"><use href="#i-close"/></svg></button>
-    </div>
-    <div id="realty-map" class="realty-map"></div>
-    <p class="dialog-hint">Нажмите на метку с ценой, чтобы открыть карточку квартиры. Точка — адрес из объявления; если точного адреса нет, показан центр города.</p>
-  </div>
-</dialog>
-
-<dialog id="photo-dialog" class="dialog photo-dialog">
-  <div class="photo-card">
-    <button class="photo-close" type="button" data-action="close-photo" aria-label="Закрыть фото"><svg class="ic"><use href="#i-close"/></svg></button>
-    <button class="photo-nav photo-prev" type="button" data-photo-prev aria-label="Предыдущее фото">‹</button>
-    <img id="photo-full" class="photo-full" alt="">
-    <button class="photo-nav photo-next" type="button" data-photo-next aria-label="Следующее фото">›</button>
-    <span class="photo-count" id="photo-count"></span>
-  </div>
-</dialog>
-
-<dialog id="deposit-dialog" class="dialog deposit-dialog">
-  <div class="dialog-card deposit-card">
-    <div class="dialog-head">
-      <div><h2 id="deposit-title">Вклад</h2><p id="deposit-sub"></p></div>
-      <button class="icon-btn" type="button" data-action="close-deposit" aria-label="Закрыть вклад"><svg class="ic"><use href="#i-close"/></svg></button>
-    </div>
-    <div id="deposit-body" class="deposit-body"></div>
-  </div>
-</dialog>
-
-<dialog id="product-dialog" class="dialog product-dialog">
-  <div class="dialog-card deposit-card">
-    <div class="dialog-head">
-      <div><h2 id="product-title">Продукт</h2><p id="product-sub"></p></div>
-      <button class="icon-btn" type="button" data-action="close-product" aria-label="Закрыть"><svg class="ic"><use href="#i-close"/></svg></button>
-    </div>
-    <div id="product-body" class="deposit-body"></div>
-  </div>
-</dialog>
-
-<div class="toast" id="toast" role="status"></div>
-
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="app.js?v=20261124k"></script>
-</body>
+    <dialog id="panel" aria-labelledby="panel-title">
+      <div class="sheet">
+        <header class="panel-headbar">
+          <h2 id="panel-title"></h2>
+          <button data-action="text" class="close" id="close-panel" aria-label="Закрыть">
+            <span aria-hidden="true"></span>
+          </button>
+        </header>
+        <div id="panel-content"></div>
+      </div>
+    </dialog>
+    <noscript>Для просмотра интерактивных графиков включите JavaScript</noscript>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="app.js?v=20261202a"></script>
+  </body>
 </html>
