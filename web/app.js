@@ -1099,6 +1099,22 @@ function marketsRows() {
   if(t==="stock")$(".cover-figures").innerHTML=figureList("stocks");
   $("#market-list").innerHTML=rows.length?content+more(rows.length):empty("Котировок пока нет");
   animateResults($("#market-list"),prior);
+  if (state.sparks && (t === "fx" || t === "metal")) {
+    const missing = visible.filter((x) => {
+      const k = t + ":" + itemId(t, x);
+      return !historyFor(k, true) && !(Array.isArray(x.spark) && x.spark.length >= 2);
+    });
+    if (missing.length) {
+      const targetPage = page;
+      Promise.all(
+        missing.map((x) => ensureHistory(t + ":" + itemId(t, x)))
+      ).then((loaded) => {
+        if (page === targetPage && loaded.some(Boolean)) {
+          marketsRows();
+        }
+      });
+    }
+  }
 }
 
 function depositPage() {
@@ -1164,7 +1180,7 @@ const accountFilters={...accountDefaults};
 let accountView="list";
 try {if(localStorage.getItem("monetka.accounts.view")==="grid")accountView="grid"}catch{}
 const cardPalette={
-  "Т-Банк":["#292a2c","#0a0c10"],"Альфа-Банк":["#ff4835","#b20d1d"],"Сбербанк":["#3abd98","#0b7255"],"ВТБ":["#1768dc","#062865"],"Газпромбанк":["#4668f4","#101e55"],"Россельхозбанк":["#4b9e35","#195132"],"Совкомбанк":["#e75e37","#a72526"],"Яндекс Банк":["#9555eb","#431172"],"МТС Банк":["#ef3040","#971a32"],"ПСБ":["#ea652e","#30447d"],"Озон Банк":["#3374fc","#2522b5"],"Уралсиб":["#5386ce","#243d90"],"ОТП Банк":["#77ab34","#275435"],"Ак Барс":["#19ae90","#076e68"],"МКБ":["#d71d3c","#7b1e3f"]
+  "Т-Банк":["#292a2c","#0a0c10"],"Альфа-Банк":["#ff4835","#b20d1d"],"Сбер":["#3abd98","#0b7255"],"Сбербанк":["#3abd98","#0b7255"],"ВТБ":["#1768dc","#062865"],"Газпромбанк":["#4668f4","#101e55"],"Россельхозбанк":["#4b9e35","#195132"],"Совкомбанк":["#e75e37","#a72526"],"Яндекс Банк":["#9555eb","#431172"],"МТС Банк":["#ef3040","#971a32"],"ПСБ":["#ea652e","#30447d"],"Озон Банк":["#3374fc","#2522b5"],"Уралсиб":["#5386ce","#243d90"],"ОТП Банк":["#77ab34","#275435"],"Ак Барс":["#19ae90","#076e68"],"МКБ":["#d71d3c","#7b1e3f"]
 };
 let businessAccounts = [];
 const cardPayouts = {};
@@ -1198,10 +1214,30 @@ function productSortValue(product,sort){
 function accountProductImage(card){
   return card.type==="business"?`<div class="business-mark" aria-hidden="true">${brandSign("bank",card.bank,card.bank[0],card.logo||"")}</div>`:cardFace(card);
 }
+const CARD_ART_MAP = {
+  "debit-tbank-black": "v2/cards/debit-tbank-black.png",
+  "debit-alfa-card": "v2/cards/debit-alfa-card.webp",
+  "debit-sber-card": "v2/cards/debit-sber-card.jpg",
+  "debit-vtb-multicard": "v2/cards/debit-vtb-multicard.webp",
+  "debit-gazprom-smart": "v2/cards/debit-gazprom-smart.png",
+  "debit-rshb-svoya": "v2/cards/debit-rshb-svoya.png",
+  "debit-sovcom-halva": "v2/cards/debit-sovcom-halva.png",
+  "credit-tbank-platinum": "v2/cards/credit-tbank-platinum.jpg",
+  "credit-alfa-100": "v2/cards/debit-alfa-card.webp",
+  "credit-vtb-card": "v2/cards/credit-vtb-card.webp",
+  "credit-sber-card": "v2/cards/debit-sber-card.jpg",
+  "credit-gazprom-card": "v2/cards/credit-gazprom-card.png",
+  "credit-sovcom-card": "v2/cards/credit-sovcom-card.webp",
+};
 function cardFace(c){
-  const [a,b]=c.tint ? [c.tint, c.tint] : (cardPalette[c.bank]||["#466d76","#183540"]);
+  const [a,b]=cardPalette[c.bank] || (c.tint ? [c.tint, c.tint] : ["#466d76","#183540"]);
   const bankLogo = window.LISTING_MEDIA?.bank?.[c.bank] || c.logo || "";
-  return `<div class="card-stage" aria-hidden="true"><div class="bank-plastic" data-issuer="${esc(c.bank)}" data-product="${esc(c.name)}" style="--card-a:${a};--card-b:${b}"><div class="card-engraving"></div><span class="card-issuer">${esc(c.bank)}</span>${bankLogo?`<span class="plastic-mark" style="background-image:url(${esc(bankLogo)})"></span>`:""}<i class="card-chip"></i><b class="card-product">${esc(c.name)}</b>${c.image?`<img loading="lazy" decoding="async" ${c.bank==="Т-Банк" && c.name==="Black"?'data-front-face':'crossorigin="anonymous"'} referrerpolicy="no-referrer" src="${esc(c.image)}" alt="">`:""}</div></div>`;
+  const artUrl = c.image || CARD_ART_MAP[c.id] || "";
+  const isBundledArt = Boolean(!c.image && CARD_ART_MAP[c.id]);
+  const imgAttrs = isBundledArt
+    ? 'data-front-face="cover"'
+    : (c.bank==="Т-Банк" && c.name==="Black" ? 'data-front-face' : 'crossorigin="anonymous"');
+  return `<div class="card-stage" aria-hidden="true"><div class="bank-plastic" data-issuer="${esc(c.bank)}" data-product="${esc(c.name)}" style="--card-a:${a};--card-b:${b}"><div class="card-engraving"></div><span class="card-issuer">${esc(c.bank)}</span>${bankLogo?`<span class="plastic-mark" style="background-image:url(${esc(bankLogo)})"></span>`:""}<i class="card-chip"></i><b class="card-product">${esc(c.name)}</b>${artUrl?`<img loading="lazy" decoding="async" ${imgAttrs} referrerpolicy="no-referrer" src="${esc(artUrl)}" alt="">`:""}</div></div>`;
 }
 function accountKey(c){return String(c.id || c.key || "")}
 function accountLink(c){return "#/accounts/"+encodeURIComponent(accountKey(c))}
@@ -1279,6 +1315,11 @@ main.addEventListener("error",e=>{if(e.target.matches(".bank-plastic img"))e.tar
 // Only display isolated landscape fronts. Other source images can include scenery or portrait mockups.
 function showCardFront(img){
   const face=img.parentElement;
+  if(img.dataset.frontFace==="cover"){
+    img.style.objectFit="cover";
+    face.classList.add("has-art");
+    return;
+  }
   if(img.hasAttribute("data-front-face")){
     if(Math.abs(img.naturalWidth/img.naturalHeight-1.586)<.12)face.classList.add("has-art");
     return;
