@@ -1214,29 +1214,16 @@ function productSortValue(product,sort){
 function accountProductImage(card){
   return card.type==="business"?`<div class="business-mark" aria-hidden="true">${brandSign("bank",card.bank,card.bank[0],card.logo||"")}</div>`:cardFace(card);
 }
-const CARD_ART_MAP = {
+const CARD_FRONT_ART = {
   "debit-tbank-black": "v2/cards/debit-tbank-black.png",
-  "debit-alfa-card": "v2/cards/debit-alfa-card.webp",
-  "debit-sber-card": "v2/cards/debit-sber-card.jpg",
-  "debit-vtb-multicard": "v2/cards/debit-vtb-multicard.webp",
-  "debit-gazprom-smart": "v2/cards/debit-gazprom-smart.png",
-  "debit-rshb-svoya": "v2/cards/debit-rshb-svoya.png",
-  "debit-sovcom-halva": "v2/cards/debit-sovcom-halva.png",
-  "credit-tbank-platinum": "v2/cards/credit-tbank-platinum.jpg",
-  "credit-alfa-100": "v2/cards/debit-alfa-card.webp",
-  "credit-vtb-card": "v2/cards/credit-vtb-card.webp",
-  "credit-sber-card": "v2/cards/debit-sber-card.jpg",
-  "credit-gazprom-card": "v2/cards/credit-gazprom-card.png",
-  "credit-sovcom-card": "v2/cards/credit-sovcom-card.webp",
 };
 function cardFace(c){
   const [a,b]=cardPalette[c.bank] || (c.tint ? [c.tint, c.tint] : ["#466d76","#183540"]);
   const bankLogo = window.LISTING_MEDIA?.bank?.[c.bank] || c.logo || "";
-  const artUrl = c.image || CARD_ART_MAP[c.id] || "";
-  const isBundledArt = Boolean(!c.image && CARD_ART_MAP[c.id]);
-  const imgAttrs = isBundledArt
-    ? 'data-front-face="cover"'
-    : (c.bank==="Т-Банк" && c.name==="Black" ? 'data-front-face' : 'crossorigin="anonymous"');
+  const frontArt = CARD_FRONT_ART[c.id] || (c.bank==="Т-Банк" && c.name==="Black" ? "v2/cards/debit-tbank-black.png" : "");
+  const artUrl = c.image || frontArt || "";
+  const isFront = Boolean(frontArt && !c.image) || (c.bank==="Т-Банк" && c.name==="Black");
+  const imgAttrs = isFront ? 'data-front-face' : 'crossorigin="anonymous"';
   return `<div class="card-stage" aria-hidden="true"><div class="bank-plastic" data-issuer="${esc(c.bank)}" data-product="${esc(c.name)}" style="--card-a:${a};--card-b:${b}"><div class="card-engraving"></div><span class="card-issuer">${esc(c.bank)}</span>${bankLogo?`<span class="plastic-mark" style="background-image:url(${esc(bankLogo)})"></span>`:""}<i class="card-chip"></i><b class="card-product">${esc(c.name)}</b>${artUrl?`<img loading="lazy" decoding="async" ${imgAttrs} referrerpolicy="no-referrer" src="${esc(artUrl)}" alt="">`:""}</div></div>`;
 }
 function accountKey(c){return String(c.id || c.key || "")}
