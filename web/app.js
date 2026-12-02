@@ -754,8 +754,9 @@ function drawChart(host, h, days, scope) {
   host.dataset.series = h.symbol || "";
   const fmtPrice = (p) => `${fmt(p, digits, digits)} ${suffix}`;
   const pctChange = (prices.at(-1) / prices[0] - 1) * 100;
+  const liveText = inline ? (inline.dataset.livePrice ||= inline.querySelector(".readout").textContent) : null;
   if(inline){
-    inline.querySelector(".readout").textContent=fmtPrice(prices.at(-1));
+    inline.querySelector(".readout").textContent=liveText || fmtPrice(prices.at(-1));
     inline.querySelector(".chart-caption").innerHTML=change(pctChange,"за период");
   }
   const markup = `${detail || inline ? "" : `<div class="chart-stats"><span class="readout">${fmtPrice(prices.at(-1))}</span><span class="small chart-caption">${change(pctChange, "за период")}</span></div>`}
@@ -773,7 +774,7 @@ function drawChart(host, h, days, scope) {
       p = pts[cursor];
     if (detail) setDetailPrice(reading ? p : null, h, fmtPrice(p.c));
     else {
-      $(".readout", readings).textContent = fmtPrice(p.c);
+      $(".readout", readings).textContent = reading || !liveText ? fmtPrice(p.c) : liveText;
       $(".chart-caption", readings).innerHTML = reading
         ? esc(decimalDate(p.t, true))
         : change(pctChange, "за период");
