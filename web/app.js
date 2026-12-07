@@ -2866,7 +2866,7 @@ function counted(value,one,few,many) {
   const form = pluralRules.select(value);
   return `${fmt(value)} ${form === "one" ? one : form === "few" ? few : many}`;
 }
-const sectionMedia = { accounts: "v2/covers/accounts.webp", fx: "v2/covers/fx.webp", deposits: "v2/covers/deposits.webp", crypto: "v2/covers/crypto.webp", stocks: "v2/covers/stocks.webp", metals: "v2/covers/metals.webp", realty: "v2/covers/realty.webp" };
+const sectionMedia = { accounts: "v2/covers/accounts.webp", fx: "v2/covers/fx.webp", deposits: "v2/covers/deposits.webp", crypto: "v2/covers/crypto.webp", stocks: "v2/covers/stocks.webp", bonds: "v2/covers/bonds.webp", ofz: "v2/covers/ofz.webp", metals: "v2/covers/metals.webp", realty: "v2/covers/realty.webp" };
 function sectionFigures(section) {
   const quote = (type, id, label) => {
     const item = getAsset(type,id);
@@ -2927,7 +2927,7 @@ function sectionBanner(section) {
       state.stocksTab,
       "Тип бумаг",
     );
-    return `<header class="market-cover cover-stocks"><h1>${display(title)}</h1><div class="stocks-banner-controls">${tabs}<p class="stocks-hint">${hints[state.stocksTab] || hints.stocks}</p></div><div class="cover-art" aria-hidden="true"><img alt="" decoding="async" src="${sectionMedia[section]}"></div></header>`;
+    return `<header class="market-cover cover-stocks bank-banner"><div class="bank-intro"><h1>${display(title)}</h1><div class="stocks-banner-controls">${tabs}<p class="stocks-hint">${hints[state.stocksTab] || hints.stocks}</p></div></div><div class="cover-art" aria-hidden="true"><img alt="" decoding="async" src="${sectionMedia[state.stocksTab === "corp" ? "bonds" : state.stocksTab === "ofz" ? "ofz" : "stocks"] || sectionMedia.stocks}"></div></header>`;
   }
   return `<header class="market-cover cover-${section}"><h1>${display(title)}</h1>${section==="fx" ? fxConverter() : section==="realty" ? housingOverview() : `<div class="cover-figures">${figureList(section)}</div>`}${section==="metals" ? `<small class="metal-source">Цены Банка России на ${decimalDate(metadata.market.updated.metals,true)}</small>` : ""}<div class="cover-art" aria-hidden="true"><img alt="" decoding="async" src="${sectionMedia[section]}"></div></header>`;
 }
