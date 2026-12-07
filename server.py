@@ -640,6 +640,12 @@ def build_metals():
 # ---------------------------------------------------------------- stocks (MOEX + NASDAQ)
 MOEX_SHARES = "https://iss.moex.com/iss/engines/stock/markets/shares/boards/TQBR/securities.json"
 MOEX_CANDLES = "https://iss.moex.com/iss/engines/stock/markets/shares/boards/TQBR/securities/{}/candles.json"
+MOEX_BONDS_SECURITIES = "https://iss.moex.com/iss/engines/stock/markets/bonds/boards/{}/securities.json"
+MOEX_BONDS_CANDLES = "https://iss.moex.com/iss/engines/stock/markets/bonds/boards/{}/securities/{}/candles.json"
+BOND_BROKERS = (
+    ("Мосбиржа", "https://www.moex.com/ru/issue.aspx?code={}"),
+    ("Финам", "https://www.finam.ru/quote/moex/{}/"),
+)
 
 # Мировые акции: тикер, название, домен для логотипа.
 WORLD_STOCKS = [
@@ -881,6 +887,120 @@ def _moex_stocks():
         raise RuntimeError("MOEX не вернул котировки акций")
     items.sort(key=lambda x: x.get("turnover") or 0, reverse=True)
     return items
+
+
+def _cached_bonds_items():
+    """MOEX недоступен: показываем прошлые облигации с пометкой «кэш»."""
+    try:
+        with open(os.path.join(CACHE_DIR, "bonds.json"), encoding="utf-8") as file:
+            value = json.load(file).get("value") or {}
+        return [dict(item, stale=True) for item in value.get("items", [])]
+    except Exception:  # noqa: BLE001 - кэша может не быть
+        return []
+
+
+def _moex_bonds_board(board, bond_type, limit):
+    cols_sec = (
+        "SECID,SHORTNAME,SECNAME,FACEVALUE,COUPONPERCENT,COUPONVALUE,"
+        "COUPONPERIOD,MATDATE,NEXTCOUPON,ACCRUEDINT,PREVPRICE,CURRENCYID,FACEUNIT"
+    )
+    cols_mkt = "SECID,LAST,LCURRENTPRICE,MARKETPRICE,LASTTOPREVPRICE,YIELD,YIELDATPREVWAPRICE,VALTODAY"
+    url = (
+        f"{MOEX_BONDS_SECURITIES.format(board)}"
+        f"?iss.meta=off&iss.only=securities,marketdata"
+        f"&securities.columns={cols_sec}&marketdata.columns={cols_mkt}"
+    )
+    data = http_json(url, timeout=25)
+    sec_cols = data["securities"]["columns"]
+    mkt_cols = data["marketdata"]["columns"]
+    mkt = {row[mkt_cols.index("SECID")]: dict(zip(mkt_cols, row)) for row in data["marketdata"]["data"]}
+    items = []
+    for row in data["securities"]["data"]:
+        s = dict(zip(sec_cols, row))
+        secid = s.get("SECID")
+        if not secid:
+            continue
+        face_unit = str(s.get("FACEUNIT") or s.get("CURRENCYID") or "SUR").upper()
+        if face_unit not in ("SUR", "RUB"):
+            continue
+        m = mkt.get(secid) or {}
+        face_val = _num(s.get("FACEVALUE")) or 1000.0
+        prev_pct = _num(s.get("PREVPRICE"))
+        price_pct = _num(m.get("LAST")) or _num(m.get("LCURRENTPRICE")) or _num(m.get("MARKETPRICE")) or prev_pct
+        if not price_pct or price_pct <= 0:
+            continue
+        turnover = _num(m.get("VALTODAY")) or 0.0
+        if bond_type == "corp" and turnover <= 0:
+            continue
+        change = _num(m.get("LASTTOPREVPRICE"))
+        if change is None and prev_pct:
+            change = (price_pct / prev_pct - 1) * 100
+        yield_pct = _num(m.get("YIELD"))
+        if yield_pct is None or yield_pct <= 0:
+            yield_pct = _num(m.get("YIELDATPREVWAPRICE"))
+        if yield_pct is not None and (yield_pct <= 0 or yield_pct > 200):
+            yield_pct = None
+        mat_date = s.get("MATDATE")
+        if mat_date == "0000-00-00":
+            mat_date = None
+        next_coupon = s.get("NEXTCOUPON")
+        if next_coupon == "0000-00-00":
+            next_coupon = None
+        price_rub = round(face_val * price_pct / 100.0, 2)
+        prev_rub = round(face_val * prev_pct / 100.0, 2) if prev_pct else None
+        items.append(
+            {
+                "id": secid,
+                "ticker": secid,
+                "symbol": secid,
+                "name": s.get("SHORTNAME") or secid,
+                "fullName": s.get("SECNAME") or s.get("SHORTNAME") or secid,
+                "board": board,
+                "bondType": bond_type,
+                "price": price_rub,
+                "prev": prev_rub,
+                "pricePct": round(price_pct, 3),
+                "faceValue": round(face_val, 2),
+                "change24h": round(change, 2) if change is not None else None,
+                "yieldPct": round(yield_pct, 2) if yield_pct is not None else None,
+                "couponPct": _num(s.get("COUPONPERCENT")),
+                "couponValue": _num(s.get("COUPONVALUE")),
+                "couponPeriod": _num(s.get("COUPONPERIOD")),
+                "nextCoupon": next_coupon,
+                "matDate": mat_date,
+                "aci": _num(s.get("ACCRUEDINT")),
+                "turnover": turnover,
+                "currency": "RUB",
+                "market": "MOEX",
+                "buyLinks": [
+                    {"label": label, "url": url_tpl.format(secid.lower() if "finam" in url_tpl else secid)}
+                    for label, url_tpl in BOND_BROKERS
+                ],
+            }
+        )
+    items.sort(key=lambda x: x.get("turnover") or 0, reverse=True)
+    return items[:limit]
+
+
+def build_bonds():
+    items, errors = [], []
+    for board, bond_type, limit in (("TQOB", "ofz", 80), ("TQCB", "corp", 120)):
+        last_err = None
+        for _ in range(2):
+            try:
+                items.extend(_moex_bonds_board(board, bond_type, limit))
+                last_err = None
+                break
+            except Exception as exc:  # noqa: BLE001
+                last_err = exc
+        if last_err is not None:
+            errors.append(f"MOEX {board}: {last_err}")
+    if not items:
+        cached = _cached_bonds_items()
+        if cached:
+            return {"items": cached, "provider": "MOEX", "errors": errors}
+        raise RuntimeError("Облигации MOEX: " + ("; ".join(errors) or "нет данных"))
+    return {"items": items, "provider": "MOEX", "errors": errors}
 
 
 # ---------------------------------------------------------------- fx (биржа и агрегаторы)
@@ -1257,6 +1377,40 @@ def _stock_history(ticker, range_name):
     return points
 
 
+def _bond_history(secid, range_name, board="TQOB", face_value=1000.0):
+    interval = {"1d": 10, "7d": 60}.get(range_name, 24)
+    fetch_days = 3 if interval == 10 else 10 if interval == 60 else _range_days(range_name) + 5
+    today = datetime.now(MSK).date()
+    start = today - timedelta(days=fetch_days)
+    rows = []
+    for _ in range(4):
+        data = http_json(
+            f"{MOEX_BONDS_CANDLES.format(board, secid)}?iss.meta=off&interval={interval}&from={start:%Y-%m-%d}",
+            timeout=25,
+        )
+        chunk = data.get("candles", {}).get("data") or []
+        rows.extend(chunk)
+        if len(chunk) < 500:
+            break
+        last_day = str(chunk[-1][6])[:10]
+        start = datetime.strptime(last_day, "%Y-%m-%d").date() + timedelta(days=1)
+        if start >= today:
+            break
+    points = []
+    scale = (face_value or 1000.0) / 100.0
+    for row in rows:
+        try:
+            stamp = str(row[6]).replace(" ", "T")
+            close_pct = float(row[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if close_pct > 0:
+            points.append({"t": stamp, "c": round(close_pct * scale, 2)})
+    if range_name in ("1d", "7d"):
+        points = _slice_history(points, range_name)
+    return points
+
+
 HISTORY_DIR = os.path.join(BUNDLED_CACHE_DIR, "history")
 
 
@@ -1313,6 +1467,12 @@ def _history_points(kind, asset_id, range_name):
             points = _crypto_history(coin[0], coin[2], range_name) if coin else []
         elif kind == "stock":
             points = _stock_history(asset_id, range_name)
+        elif kind == "bond":
+            bonds, _ = _safe_source("bonds", STOCKS_TTL, build_bonds)
+            b_item = next((x for x in (bonds or {}).get("items", []) if x["id"] == asset_id), None)
+            board = (b_item or {}).get("board") or ("TQOB" if asset_id.startswith("SU") else "TQCB")
+            face_val = (b_item or {}).get("faceValue") or 1000.0
+            points = _bond_history(asset_id, range_name, board, face_val)
         elif kind == "metal":
             points = _metal_history(asset_id, range_name)
         else:
@@ -1408,6 +1568,15 @@ def api_history(params):
             unit, base_source = "USD", "NASDAQ"
         else:
             unit, base_source = "RUB", "MOEX"
+    elif kind == "bond":
+        asset_id = asset_id.upper()
+        bonds, _ = _safe_source("bonds", STOCKS_TTL, build_bonds)
+        item = next((x for x in (bonds or {}).get("items", []) if x["id"] == asset_id), None)
+        if not item:
+            raise ValueError("Облигация не найдена")
+        symbol = asset_id
+        name = item.get("name") or asset_id
+        unit, base_source = "RUB", "MOEX"
     else:
         raise ValueError("Неизвестный тип актива")
     points, used = _history_points(kind, asset_id, range_name)
@@ -1767,17 +1936,19 @@ def api_market(force: bool = False, fx_only: bool = False):
         fx, fx_meta = source("fx", FX_TTL, build_fx, force=force)
         return {"fx": _fx_block(fx, fx_meta), "serverTime": now_msk()}
 
-    with ThreadPoolExecutor(max_workers=5) as pool:
+    with ThreadPoolExecutor(max_workers=6) as pool:
         crypto_future = pool.submit(source, "crypto", CRYPTO_TTL, build_crypto, force)
         metals_future = pool.submit(source, "metals", METALS_TTL, build_metals, force)
         fx_future = pool.submit(source, "fx", FX_TTL, build_fx, force)
         key_future = pool.submit(source, "key_rate", 21600, build_key_rate)
         stocks_future = pool.submit(_safe_source, "stocks", STOCKS_TTL, build_stocks, force)
+        bonds_future = pool.submit(_safe_source, "bonds", STOCKS_TTL, build_bonds, force)
         crypto, crypto_meta = crypto_future.result()
         metals, metals_meta = metals_future.result()
         fx, fx_meta = fx_future.result()
         key_rate, key_meta = key_future.result()
         stocks, stocks_meta = stocks_future.result()
+        bonds, bonds_meta = bonds_future.result()
 
     if crypto_meta.get("ok") is False:
         try:
@@ -1803,6 +1974,11 @@ def api_market(force: bool = False, fx_only: bool = False):
             "items": (stocks or {}).get("items", []),
             "provider": (stocks or {}).get("provider"),
             "meta": stocks_meta,
+        },
+        "bonds": {
+            "items": (bonds or {}).get("items", []),
+            "provider": (bonds or {}).get("provider"),
+            "meta": bonds_meta,
         },
         "fx": _fx_block(fx, fx_meta),
         "keyRate": {"value": (key_rate or {}).get("value"), "date": (key_rate or {}).get("date"), "meta": key_meta},

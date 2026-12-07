@@ -22,6 +22,7 @@ const market = {
   crypto: { items: [], meta: {}, provider: "Bybit" },
   metals: { items: [], meta: {} },
   stocks: { items: [], meta: {} },
+  bonds: { items: [], meta: {} },
   keyRate: { value: null, meta: {} },
 };
 const deposits = { items: [], keyRate: { value: null, meta: {} }, meta: {} };
@@ -157,6 +158,7 @@ const byType = {
   fx: market.fx.items,
   metal: market.metals.items,
   stock: market.stocks.items,
+  bond: market.bonds.items,
   crypto: market.crypto.items,
 };
 const itemId = (t, x) => (t === "fx" ? x.code : x.id);
@@ -206,7 +208,7 @@ async function ensureHistory(key) {
   const sep = key.indexOf(":");
   if (sep < 0) return null;
   const kind = key.slice(0, sep), id = key.slice(sep + 1);
-  if (!["fx", "metal", "crypto", "stock"].includes(kind)) return null;
+  if (!["fx", "metal", "crypto", "stock", "bond"].includes(kind)) return null;
   const promise = (async () => {
     try {
       const res = await fetch(`/api/history?kind=${encodeURIComponent(kind)}&id=${encodeURIComponent(id)}&range=1y`, { cache: "no-store" });
@@ -246,13 +248,14 @@ const getValue = (t, x) => {
 };
 const state = {
   cryptoUnit: "USD",
-  metalUnit: "gram", exchange: "", propertyView: "cards", sparks:true,
+  metalUnit: "gram", exchange: "", stocksTab: "stocks", propertyView: "cards", sparks:true,
   bank:"",depositSort:"rate",depositView:"list",depositTrend:false,realtyTrend:false,
   fxCode: "USD", fxAmount: "100", fxFromRub: false,
   detailPeriod: 30,
   city: "",
   rooms: "",
   reSource: "",
+  seller: "",
   sort: "",
   limit: 30,
   amount: 500000,
@@ -872,6 +875,7 @@ const typeRoute = {
   fx: "fx",
   metal: "metals",
   stock: "stocks",
+  bond: "stocks",
   crypto: "crypto",
 };
 const groupStamp = (t) => metadata.market.updated[typeRoute[t]];
@@ -931,6 +935,20 @@ function catalogField(label,id,choices,value) {
   return `<label class="field">${esc(label)}<select id="${esc(id)}"><div class="picker-options">${options(choices,value)}</div></select></label>`;
 }
 function marketSort(t) {
+  if (t === "bond") {
+    return catalogField(
+      "Сортировка",
+      "market-sort",
+      [
+        ["", "По обороту"],
+        ["yield", "Выше доходность"],
+        ["coupon", "Выше купон"],
+        ["mat", "Ближе погашение"],
+        ["name", "По названию"],
+      ],
+      state.sort,
+    );
+  }
   const choices=[["","По умолчанию"],["up","Сначала рост"],["down","Сначала снижение"],["name","По названию"]];
   if(t==="crypto")choices.push(["cap","По капитализации"],["volume","По обороту"]);
   return catalogField("Сортировка","market-sort",choices,state.sort);
@@ -1046,8 +1064,15 @@ let marketView = 'list';
 try { if (localStorage.getItem('monetka.market.view') === 'grid') marketView = 'grid'; state.sparks=localStorage.getItem('monetka.market.sparks')!=='off'; } catch {}
 
 function pageMarkets() {
-  const type = listType[page];
-  const titles = { fx: 'Курсы валют', crypto: 'Котировки монет', stock: 'Котировки акций', metal: 'Учётные цены' };
+  const isBonds = page === "stocks" && state.stocksTab !== "stocks";
+  const type = isBonds ? "bond" : listType[page];
+  const titles = {
+    fx: "Курсы валют",
+    crypto: "Котировки монет",
+    stock: "Котировки акций",
+    bond: state.stocksTab === "ofz" ? "ОФЗ (гособлигации)" : "Корпоративные облигации",
+    metal: "Учётные цены",
+  };
   const units=type==="stock"?catalogField("Биржа","quote-exchange",[["","Все биржи"],...Array.from(new Set(byType.stock.map(x=>x.market).filter(Boolean)),v=>[v,sourceName(v)])],state.exchange)
     :type==="crypto"?catalogField("Валюта цены","quote-unit",[["USD","Доллар США"],["RUB","Рубль"]],state.cryptoUnit)
     :type==="metal"?catalogField("Единица веса","quote-unit",[["gram","За грамм"],["oz","За унцию"]],state.metalUnit):"";
@@ -1062,14 +1087,22 @@ function quoteItem(type, x) {
   const metalPrice = ounce ? x.ozRub : x.price;
   const price = type === 'metal' ? (finite(metalPrice) ? money(metalPrice,2) + (ounce ? ' / тр. унц.' : ' / г') : '—') : getValue(type,x);
   let note = type === 'stock' ? x.market : sourceName(x.source);
-  if (type === 'crypto' && finite(x.marketCap)) {
+  if (type === 'bond') {
+    const parts = [];
+    if (finite(x.couponPct)) parts.push(`Купон ${fmt(x.couponPct, 2)}%`);
+    if (x.matDate) parts.push(`до ${decimalDate(x.matDate, true)}`);
+    note = parts.join(" · ") || "MOEX";
+  } else if (type === 'crypto' && finite(x.marketCap)) {
     const rate = state.cryptoUnit === 'RUB' ? fxRateOn(metadata.market.updated.crypto) : 1;
     if (finite(rate)) note = 'Капитализация ' + compactAmount(rate * x.marketCap,unitSymbol[state.cryptoUnit]);
   }
+  const movementHtml = type === 'bond' && finite(x.yieldPct)
+    ? `<span class="pos">${fmt(x.yieldPct, 2)}% годовых</span>`
+    : change(dailyPercent(type,x),'за день');
   const spark=state.sparks?quoteSpark(type,x):"";
   return `<button class="market-item" data-asset="${esc(type+':'+id)}" ${type==='metal'?'data-metal="'+esc(x.code)+'"':''}>
     <span class="asset-id">${tokenFor(type,x)}<span><b data-link-label>${display(getName(type,x))}</b><small>${display(code)}</small></span></span>
-    <strong>${price}</strong><span class="movement">${change(dailyPercent(type,x),'за день')}</span>
+    <strong>${price}</strong><span class="movement">${movementHtml}</span>
     <small class="quote-note">${display(note || '')}</small>${spark?`<span class="quote-spark">${spark}</span>`:""}</button>`;
 }
 
@@ -1081,11 +1114,17 @@ function marketTableRow(t,x) {
 function marketsRows() {
   syncReset();
   const prior=resultPositions($("#market-list"));
-  const t=listType[page];
-  const rows=t==="stock" && state.exchange ? byType[t].filter(x=>x.market===state.exchange) : [...byType[t]];
+  const isBonds = page === "stocks" && state.stocksTab !== "stocks";
+  const t = isBonds ? "bond" : listType[page];
+  const rows = isBonds
+    ? byType.bond.filter((x) => x.bondType === state.stocksTab)
+    : t==="stock" && state.exchange ? byType[t].filter(x=>x.market===state.exchange) : [...byType[t]];
   if(state.sort==="name")rows.sort((a,b)=>getName(t,a).localeCompare(getName(t,b),"ru"));
   if(state.sort==="volume")rows.sort((a,b)=>(b.volume||0)-(a.volume||0));
   if(state.sort==="cap")rows.sort((a,b)=>(b.marketCap||0)-(a.marketCap||0));
+  if(state.sort==="yield")rows.sort((a,b)=>(b.yieldPct??-1)-(a.yieldPct??-1));
+  if(state.sort==="coupon")rows.sort((a,b)=>(b.couponPct??-1)-(a.couponPct??-1));
+  if(state.sort==="mat")rows.sort((a,b)=>String(a.matDate||"9999").localeCompare(String(b.matDate||"9999")));
   if(["up","down"].includes(state.sort)){
     const movement=new Map(rows.map(x=>[x,dailyPercent(t,x)]));
     rows.sort((a,b)=>{
@@ -1096,8 +1135,9 @@ function marketsRows() {
   }
   const visible=rows.slice(0,state.limit);
   const content = `<div class="market-results" data-view="${marketView}" data-sparks="${state.sparks}">${visible.map(x => quoteItem(t,x)).join("")}</div>`;
-  if(t==="stock")$(".cover-figures").innerHTML=figureList("stocks");
-  $("#market-list").innerHTML=rows.length?content+more(rows.length):empty("Котировок пока нет");
+  const figuresEl = $(".cover-figures");
+  if(t==="stock" && figuresEl)figuresEl.innerHTML=figureList("stocks");
+  $("#market-list").innerHTML=rows.length?content+more(rows.length):empty(isBonds ? "Облигаций пока нет" : "Котировок пока нет");
   animateResults($("#market-list"),prior);
   if (state.sparks && (t === "fx" || t === "metal")) {
     const missing = visible.filter((x) => {
@@ -1139,7 +1179,7 @@ function changedFilters() {
     const amount=$("#dep-amount"),term=$("#dep-term");
     return (amount?amount.value!== "500000":state.amount!==500000) || (term?term.value!=="" || term.validity.badInput:state.term) || state.bank || state.depositSort!=="rate";
   }
-  if(page==="realty")return state.city || state.rooms || state.reSource || state.sort;
+  if(page==="realty")return state.city || state.rooms || state.reSource || state.seller || state.sort;
   return state.sort || (page==="stocks" && state.exchange) || (page==="crypto" && state.cryptoUnit!=="USD") || (page==="metals" && state.metalUnit!=="gram");
 }
 function resetControl(){
@@ -1157,7 +1197,7 @@ function resetCatalog(){
     return;
   }
   state.limit=30;state.sort="";
-  if(page==="realty")Object.assign(state,{city:"",rooms:"",reSource:""});
+  if(page==="realty")Object.assign(state,{city:"",rooms:"",reSource:"",seller:""});
   else if(page==="deposits")Object.assign(state,{amount:500000,months:12,term:false,bank:"",depositSort:"rate"});
   else {
     if(page==="stocks")state.exchange="";
@@ -1344,6 +1384,10 @@ function realtyPage() {
 const tokenFor = (t, x) => {
   if (t === "metal") return metalMark(x.code);
   if (t === "stock") return brandSign("stock", x.ticker, x.ticker, x.logo || "");
+  if (t === "bond") {
+    const label = x.bondType === "ofz" ? "ОФЗ" : "ОБЛ";
+    return `<span class="token bond-token" data-bond-type="${esc(x.bondType || "corp")}" aria-hidden="true">${label}</span>`;
+  }
   if (t === "crypto") {
     const sym = String(x.symbol || "").toLowerCase();
     return brandSign("crypto", x.id, x.symbol, sym ? `/logos/crypto/${encodeURIComponent(sym)}.png` : "");
@@ -1432,7 +1476,7 @@ function depositRows() {
   animateResults($("#deposits-list"),prior);
 }
 function filterCount() {
-  return [state.city, state.rooms, state.reSource, state.sort].filter(Boolean)
+  return [state.city, state.rooms, state.reSource, state.seller, state.sort].filter(Boolean)
     .length;
 }
 
@@ -1443,11 +1487,12 @@ function realtyFilterFields() {
       .map((v) => [v, v]);
   const field = (name, id, items, value) =>
     `<label class="field">${name}<select id="${id}"><div class="picker-options">${options(items, value)}</div></select></label>`;
-  return `<header class="housing-filters catalog-toolbar"><h2 id="property-count" aria-live="polite"></h2><div class="catalog-fields">${field("Город", "re-city", [["", "Все города"], ...choices("city")], state.city)}${field("Комнаты", "re-rooms", [["", "Любое количество"], ...choices("rooms")], state.rooms)}${field("Площадка", "re-source", [["", "Все площадки"], ...choices("source")], state.reSource)}${field(
+  return `<header class="housing-filters catalog-toolbar"><h2 id="property-count" aria-live="polite"></h2><div class="catalog-fields">${field("Город", "re-city", [["", "Все города"], ...choices("city")], state.city)}${field("Комнаты", "re-rooms", [["", "Любое количество"], ...choices("rooms")], state.rooms)}${field("Площадка", "re-source", [["", "Все площадки"], ...choices("source")], state.reSource)}${field("Продавец", "re-seller", [["", "Все"], ["owner", "От собственника"], ["agency", "Агентство"]], state.seller)}${field(
       "Сортировка",
       "re-sort",
       [
         ["", "Как в источнике"],
+        ["owner", "Сначала от собственника"],
         ["less", "Сначала дешевле"],
         ["more", "Сначала дороже"],
       ],
@@ -1576,10 +1621,18 @@ function realtyRows() {
   const rows = Array.from(publications.values(),group=>state.reSource ? group.find(x=>x.source===state.reSource) || (platformLinks(group[0]).some(link=>link.source===state.reSource)?group[0]:null) : group[0]).filter(Boolean).filter(
     (x) =>
       (!state.city || x.city === state.city) &&
-      (!state.rooms || String(x.rooms) === state.rooms),
+      (!state.rooms || String(x.rooms) === state.rooms) &&
+      (!state.seller || x.sellerType === state.seller),
   );
-  if (state.sort)
+  if (state.sort === "owner") {
+    rows.sort((a, b) => {
+      const ao = a.sellerType === "owner" ? 0 : 1;
+      const bo = b.sellerType === "owner" ? 0 : 1;
+      return ao - bo || (a.price || 0) - (b.price || 0);
+    });
+  } else if (state.sort) {
     rows.sort((a, b) => (a.price - b.price) * (state.sort === "less" ? 1 : -1));
+  }
   $("#property-count").textContent = counted(rows.length,"объявление","объявления","объявлений");
   const host = $("#realty-list");
   host.dataset.view=state.propertyView;
@@ -1596,7 +1649,8 @@ function realtyRows() {
   visible.forEach((x, index) => {
     let row = current.get(String(x.id));
     if (!row) {
-      template.innerHTML = `<article class="property-row list-row" data-realty="${esc(x.id)}">${propertyPhoto(x)}<a class="prop-title property-open" href="#/realty/${encodeURIComponent(x.id)}">${esc(propertyName(x))}</a><span class="prop-address">${display(propertyAddress(x))}</span>${platformButton(x)}<strong class="prop-price">${money(x.price)}</strong></article>`;
+      const ownerBadge = x.sellerType === "owner" ? '<span class="owner-pill">Собственник</span>' : "";
+      template.innerHTML = `<article class="property-row list-row" data-realty="${esc(x.id)}">${propertyPhoto(x)}<a class="prop-title property-open" href="#/realty/${encodeURIComponent(x.id)}">${esc(propertyName(x))}${ownerBadge}</a><span class="prop-address">${display(propertyAddress(x))}</span>${platformButton(x)}<strong class="prop-price">${money(x.price)}</strong></article>`;
       row = template.content.firstElementChild;
       prepareListing(row);
     }
@@ -1650,7 +1704,7 @@ function srcLink(href, label, action) {
 }
 function quoteSource(t, x) {
   if (t === "fx") return sourceName(x.source);
-  if (t === "stock") return sourceName(x.market);
+  if (t === "stock" || t === "bond") return sourceName(x.market || "MOEX");
   if (t === "metal") return "ЦБ РФ";
   return (
     (market.crypto.meta?.stale ? "CoinPaprika" : market.crypto.provider) +
@@ -1690,6 +1744,18 @@ function assetDetail(key) {
   if(t==="stock"){
     if(x.market)facts.push(detailFact("Биржа",sourceName(x.market)));
     if(finite(x.lot))facts.push(detailFact("Размер лота",fmt(x.lot)+" шт."));
+  }
+  if(t==="bond"){
+    facts.push(detailFact("Тип", x.bondType === "ofz" ? "ОФЗ (государственная облигация)" : "Корпоративная облигация"));
+    if(finite(x.yieldPct))facts.push(detailFact("Доходность к погашению", fmt(x.yieldPct, 2) + "% годовых"));
+    if(finite(x.couponPct))facts.push(detailFact("Ставка купона", fmt(x.couponPct, 2) + "% годовых"));
+    if(finite(x.couponValue))facts.push(detailFact("Размер купона", money(x.couponValue, 2)));
+    if(x.nextCoupon)facts.push(detailFact("Следующий купон", decimalDate(x.nextCoupon, true)));
+    if(finite(x.couponPeriod))facts.push(detailFact("Периодичность купона", fmt(x.couponPeriod, 0) + " дн."));
+    if(finite(x.aci))facts.push(detailFact("НКД", money(x.aci, 2)));
+    if(finite(x.faceValue))facts.push(detailFact("Номинал", money(x.faceValue, 0)));
+    if(finite(x.pricePct))facts.push(detailFact("Цена от номинала", fmt(x.pricePct, 2) + "%"));
+    if(x.matDate)facts.push(detailFact("Дата погашения", decimalDate(x.matDate, true)));
   }
   if(t==="crypto"){
     if(finite(x.marketCap))facts.push(detailFact("Капитализация",compactAmount(x.marketCap,"$")));
@@ -2182,7 +2248,8 @@ function renderRoute(initial = false) {
   if(objectId && page==="accounts"){
     accountDetail(objectId);
   }else if (objectId && (listType[page] || page==="deposits" || page==="realty")) {
-    if(listType[page])assetDetail(listType[page]+":"+objectId);
+    if(page==="stocks" && !getAsset("stock", objectId) && getAsset("bond", objectId))assetDetail("bond:"+objectId);
+    else if(listType[page])assetDetail(listType[page]+":"+objectId);
     else if(page==="realty")realtyDetail(objectId);
     else depositDetail(objectId);
   } else {
@@ -2268,7 +2335,17 @@ document.addEventListener("click", (e) => {
         line("Дата", decimalDate(groupStamp("crypto"), true)) +
         line("Пересчёт валют", "Курс ЦБ РФ на дату цены"),
     );
-  else if (el.hasAttribute("data-crypto-unit")) {
+  else if (el.hasAttribute("data-stocks-tab")) {
+    const nextTab = el.dataset.stocksTab || "stocks";
+    if (nextTab !== state.stocksTab) {
+      state.stocksTab = nextTab;
+      state.sort = "";
+      state.limit = 30;
+      main.innerHTML = pageMarkets();
+      marketsRows();
+      syncSegments();
+    }
+  } else if (el.hasAttribute("data-crypto-unit")) {
     state.cryptoUnit = el.dataset.cryptoUnit === "RUB" ? "RUB" : "USD";
     try { localStorage.setItem("monetka.crypto.unit",state.cryptoUnit); } catch {}
     document
@@ -2362,12 +2439,13 @@ document.addEventListener("change", (e) => {
     state.limit = 30;
     marketsRows();
 
-  } else if (["re-city", "re-rooms", "re-sort", "re-source"].includes(el.id)) {
+  } else if (["re-city", "re-rooms", "re-sort", "re-source", "re-seller"].includes(el.id)) {
     const key = {
       "re-city": "city",
       "re-rooms": "rooms",
       "re-sort": "sort",
       "re-source": "reSource",
+      "re-seller": "seller",
     }[el.id];
     state[key] = el.value;
     state.limit = 30;
@@ -2831,7 +2909,26 @@ function housingOverview(){
   return `<div class="cover-summary"><div><small>Городов в подборке</small><strong>${new Set(listings.map(x=>x.city).filter(Boolean)).size}</strong></div>${prices.length?`<div><small>Медиана за м² в подборке</small><strong>${money(Math.round(median))}</strong></div>`:""}</div>`;
 }
 function sectionBanner(section) {
-  const title = section === "deposits" ? "Вклады банков" : nav[section];
+  const title =
+    section === "deposits"
+      ? "Вклады банков"
+      : section === "stocks"
+        ? "Акции и облигации"
+        : nav[section];
+  if (section === "stocks") {
+    const hints = {
+      stocks: "Доля в компании: доходность выше, но цена может сильно меняться.",
+      corp: "Долг компании с регулярными купонами и возвратом номинала в срок. Риск ниже акций.",
+      ofz: "Государственные облигации РФ. Минимальный риск, доходность ниже корпоративных бумаг и акций.",
+    };
+    const tabs = marketTabs(
+      "data-stocks-tab",
+      [["stocks", "Акции"], ["corp", "Облигации"], ["ofz", "ОФЗ"]],
+      state.stocksTab,
+      "Тип бумаг",
+    );
+    return `<header class="market-cover cover-stocks"><h1>${display(title)}</h1><div class="stocks-banner-controls">${tabs}<p class="stocks-hint">${hints[state.stocksTab] || hints.stocks}</p></div><div class="cover-art" aria-hidden="true"><img alt="" decoding="async" src="${sectionMedia[section]}"></div></header>`;
+  }
   return `<header class="market-cover cover-${section}"><h1>${display(title)}</h1>${section==="fx" ? fxConverter() : section==="realty" ? housingOverview() : `<div class="cover-figures">${figureList(section)}</div>`}${section==="metals" ? `<small class="metal-source">Цены Банка России на ${decimalDate(metadata.market.updated.metals,true)}</small>` : ""}<div class="cover-art" aria-hidden="true"><img alt="" decoding="async" src="${sectionMedia[section]}"></div></header>`;
 }
 
@@ -3852,6 +3949,7 @@ async function refreshLiveData(marketOnly = false) {
         metadata.market.updated.metals = data.metals.meta?.updated || data.serverTime || "";
       }
       if (data.stocks) { market.stocks = data.stocks; byType.stock = data.stocks.items || []; metadata.market.updated.stocks = data.stocks.meta?.updated || data.serverTime || ""; }
+      if (data.bonds) { market.bonds = data.bonds; byType.bond = data.bonds.items || []; }
       if (data.keyRate) {
         market.keyRate = data.keyRate;
         if (!deposits.keyRate?.value) deposits.keyRate = data.keyRate;
